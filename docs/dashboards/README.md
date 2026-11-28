@@ -52,4 +52,7 @@ The dashboard is tagged `dingo` and has a **Dingo** menu in the top bar that
 lists every loaded dashboard with that tag, such as the Dingo operator
 dashboards (`dingonodes`, `dingo-forging`, `dingo-operator`) from the
 `dingo-operator` repository, which show the producers this agent signs for.
-The menu keeps the time range and the `$datasource` selection.
+The menu keeps the time range and the `$datasource` selection. Grafana lists
+the menu by title, so each title starts with a number that orders the suite:
+the Dingo node dashboards 01 to 07, the dingo-operator dashboards 08 to 10 and
+this one 11.
