@@ -35,6 +35,7 @@ var testCredentials = Credentials{
 var testProvisionAuthority = ed25519.NewKeyFromSeed(
 	bytes.Repeat([]byte{0x42}, ed25519.SeedSize),
 )
+
 var testSignerAuthority = ed25519.NewKeyFromSeed(
 	bytes.Repeat([]byte{0x24}, ed25519.SeedSize),
 )

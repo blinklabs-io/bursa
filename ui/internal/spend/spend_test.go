@@ -265,6 +265,7 @@ func (fc *fakeChain) UtxoByRef(
 	}
 	return nil, nil
 }
+
 func (fc *fakeChain) ScriptCbor(_ lcommon.Blake2b224) ([]byte, error) {
 	return nil, nil
 }
@@ -938,6 +939,7 @@ func (b *blockingSeedStore) Create(_, _ string) error { return nil }
 func (b *blockingSeedStore) Unlock(string) ([]byte, error) {
 	return nil, errors.New("unexpected active-wallet unlock")
 }
+
 func (b *blockingSeedStore) UnlockFor(id, _ string) ([]byte, error) {
 	b.unlockForID <- id
 	<-b.release

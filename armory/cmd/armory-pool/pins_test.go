@@ -117,7 +117,10 @@ func registrationDigest(t *testing.T, relays []any, url string) string {
 	raw, err := fxcbor.Marshal([]any{
 		uint64(3), make([]byte, 28), make([]byte, 32), uint64(1), uint64(1),
 		fxcbor.Tag{Number: 30, Content: []uint64{1, 100}},
-		reward, []any{make([]byte, 28)}, relays, []any{url, make([]byte, 32)},
+		reward,
+		[]any{make([]byte, 28)},
+		relays,
+		[]any{url, make([]byte, 32)},
 	})
 	if err != nil {
 		t.Fatal(err)

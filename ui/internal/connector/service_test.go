@@ -192,6 +192,7 @@ func (b *fakeBackend) RegisteredPubStakeKeys(
 ) ([]string, error) {
 	return nil, nil
 }
+
 func (b *fakeBackend) UnregisteredPubStakeKeys(_ string) ([]string, error) {
 	return []string{"stakekey1"}, nil
 }

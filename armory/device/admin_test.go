@@ -683,7 +683,6 @@ func TestWipeDeviceUnsignedWithHostKey(t *testing.T) {
 	if code, body := rawPost(s.ProvisioningHandler(), RouteProvisionHostKey, jsonOf(t, HostKeyRequest{PublicKey: hostPub(testHostKey)})); code != http.StatusOK {
 		t.Fatalf("host key after device wipe: %d %s", code, body)
 	}
-
 }
 
 // An unreadable host key list refuses every authenticated route, even though

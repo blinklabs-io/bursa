@@ -56,12 +56,21 @@ func goldenCases() []goldenCase {
 	opcert := fixed(40, 0x40)
 	nonce := fixed(32, 0x01)
 	return []goldenCase{
-		{"hello_sign", Hello{Protocol: ProtocolID, Mode: ModeSign},
-			func() any { return new(Hello) }},
-		{"hello_serve_key", Hello{Protocol: ProtocolID, Mode: ModeServeKey},
-			func() any { return new(Hello) }},
-		{"hello_attested_sign", Hello{Protocol: AttestedProtocolID, Mode: ModeSign},
-			func() any { return new(Hello) }},
+		{
+			"hello_sign",
+			Hello{Protocol: ProtocolID, Mode: ModeSign},
+			func() any { return new(Hello) },
+		},
+		{
+			"hello_serve_key",
+			Hello{Protocol: ProtocolID, Mode: ModeServeKey},
+			func() any { return new(Hello) },
+		},
+		{
+			"hello_attested_sign",
+			Hello{Protocol: AttestedProtocolID, Mode: ModeSign},
+			func() any { return new(Hello) },
+		},
 		{"attestation_request", AttestationRequest{
 			Type: "attestation_request", Protocol: AttestedProtocolID, Nonce: nonce,
 		}, func() any { return new(AttestationRequest) }},
@@ -104,18 +113,36 @@ func goldenCases() []goldenCase {
 			Type: "key_push", Period: 812, Depth: 6,
 			KESSignKey: fixed(48, 0xc0), KESVKey: kesVKey, OpCert: opcert,
 		}, func() any { return new(KeyPush) }},
-		{"command_gen_staged_key", Command{Command: CmdGenStagedKey},
-			func() any { return new(Command) }},
-		{"command_install_key", Command{Command: CmdInstallKey, OpCert: opcert},
-			func() any { return new(Command) }},
-		{"command_drop_key", Command{Command: CmdDropKey, Target: "staged"},
-			func() any { return new(Command) }},
-		{"command_info", Command{Command: CmdInfo},
-			func() any { return new(Command) }},
-		{"reply_kes_vkey", Reply{Ok: true, KESVKey: kesVKey},
-			func() any { return new(Reply) }},
-		{"reply_error", Reply{Ok: false, Error: "no staged key"},
-			func() any { return new(Reply) }},
+		{
+			"command_gen_staged_key",
+			Command{Command: CmdGenStagedKey},
+			func() any { return new(Command) },
+		},
+		{
+			"command_install_key",
+			Command{Command: CmdInstallKey, OpCert: opcert},
+			func() any { return new(Command) },
+		},
+		{
+			"command_drop_key",
+			Command{Command: CmdDropKey, Target: "staged"},
+			func() any { return new(Command) },
+		},
+		{
+			"command_info",
+			Command{Command: CmdInfo},
+			func() any { return new(Command) },
+		},
+		{
+			"reply_kes_vkey",
+			Reply{Ok: true, KESVKey: kesVKey},
+			func() any { return new(Reply) },
+		},
+		{
+			"reply_error",
+			Reply{Ok: false, Error: "no staged key"},
+			func() any { return new(Reply) },
+		},
 		{"reply_info", Reply{Ok: true, Info: &AgentInfo{
 			Version: "test", Mode: ModeSign,
 			HasActiveKey: true, ActivePeriod: 812, ActiveStart: 800,

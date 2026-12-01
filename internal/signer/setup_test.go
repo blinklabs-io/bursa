@@ -478,8 +478,11 @@ func TestBuildCallerACLKESAgents(t *testing.T) {
 		op   config.SignerCallerOpCertConfig
 		want string
 	}{
-		{"neither kes_vkeys nor kes_agents", config.SignerCallerOpCertConfig{},
-			"neither kes_vkeys nor kes_agents"},
+		{
+			"neither kes_vkeys nor kes_agents",
+			config.SignerCallerOpCertConfig{},
+			"neither kes_vkeys nor kes_agents",
+		},
 		{"short pin", config.SignerCallerOpCertConfig{
 			KESAgents: []config.SignerKESAgentConfig{{SPKISHA256: pin[:62]}},
 		}, "spki_sha256"},

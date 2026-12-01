@@ -985,9 +985,18 @@ func TestSecretStateMatchesCloudCounterRules(t *testing.T) {
 		chain, period uint64
 	}
 	steps := []step{
-		{true, 5, 10}, {true, 5, 10}, {true, 5, 9}, {true, 3, 10},
-		{false, 6, 10}, {true, 6, 11}, {true, 9, 11}, {false, 7, 11},
-		{true, 6, 12}, {true, 9, 12}, {true, 12, 12}, {false, 0, 0},
+		{true, 5, 10},
+		{true, 5, 10},
+		{true, 5, 9},
+		{true, 3, 10},
+		{false, 6, 10},
+		{true, 6, 11},
+		{true, 9, 11},
+		{false, 7, 11},
+		{true, 6, 12},
+		{true, 9, 12},
+		{true, 12, 12},
+		{false, 0, 0},
 	}
 	for i, st := range steps {
 		var gotCloud, gotSecret uint64

@@ -12,13 +12,12 @@ import (
 	"testing"
 
 	apollo "github.com/Salvionied/apollo/v2"
+	"github.com/blinklabs-io/bursa/ui/internal/keystore"
+	"github.com/blinklabs-io/bursa/ui/internal/wallet"
 	"github.com/blinklabs-io/gouroboros/cbor"
 	"github.com/blinklabs-io/gouroboros/ledger/babbage"
 	lcommon "github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/blinklabs-io/gouroboros/ledger/conway"
-
-	"github.com/blinklabs-io/bursa/ui/internal/keystore"
-	"github.com/blinklabs-io/bursa/ui/internal/wallet"
 )
 
 // foreignWitness builds a valid vkey witness over unsignedCbor's body bytes

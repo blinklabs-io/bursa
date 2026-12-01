@@ -52,7 +52,6 @@ func (s *signer) set(se *se050.SE050) {
 
 func readHexBody(r *http.Request, max int) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, int64(2*max+2)))
-
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +61,6 @@ func readHexBody(r *http.Request, max int) ([]byte, error) {
 
 func (s *signer) writePublicKey(w http.ResponseWriter) {
 	pub, err := s.se.PublicKeyEd25519(coldKeyID)
-
 	if err != nil {
 		http.Error(
 			w,

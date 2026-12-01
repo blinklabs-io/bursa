@@ -271,6 +271,7 @@ func TestApiWalletGetPostErrorResponse(t *testing.T) {
 
 	var apiErr *openapiclient.GenericOpenAPIError
 	require.ErrorAs(t, err, &apiErr)
+	require.NotNil(t, apiErr)
 	model, ok := apiErr.Model().(openapiclient.ApiErrorResponse)
 	require.True(t, ok)
 	assert.Equal(t, "wallet not found", model.GetError())

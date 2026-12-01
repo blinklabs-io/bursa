@@ -30,15 +30,19 @@ func testSummary() OperationSummary {
 	sum, err := summarizeTx(
 		"alice",
 		"cafe",
-		&bursa.TxInspection{TxId: "abc", Fee: "1000000",
+		&bursa.TxInspection{
+			TxId: "abc", Fee: "1000000",
 			Outputs: []bursa.TxOutput{
 				{Address: "addr1x", Lovelace: "1000000"},
 			},
-			CertificateCount: 1, VotingProcedureCount: 1},
-		policy.TxOps{Certificates: []string{policy.CertStakeDelegation},
+			CertificateCount: 1, VotingProcedureCount: 1,
+		},
+		policy.TxOps{
+			Certificates: []string{policy.CertStakeDelegation},
 			Voters: []policy.VoterInfo{
 				{Kind: policy.VoterDrepKey, DrepId: "beef"},
-			}},
+			},
+		},
 	)
 	if err != nil {
 		panic(err)

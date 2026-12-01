@@ -197,7 +197,6 @@ func post(t *testing.T, s *Service, path string, req any) (int, []byte) {
 	t.Helper()
 
 	b, err := json.Marshal(req)
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -677,7 +676,6 @@ func certBody(certs ...[]any) []byte {
 		3: uint64(90_000_000),
 		4: certs,
 	})
-
 	if err != nil {
 		panic(err)
 	}
@@ -736,12 +734,18 @@ func TestSignTxBody(t *testing.T) {
 	hash := blake2b.Sum256(body)
 
 	for name, req := range map[string]SignRequest{
-		"policy refuses": {Purpose: "tx-body", KeyHash: hashHex(cold), Role: "pool",
-			Payload: certBody(retirement([28]byte{1})), Era: conwayEra()},
-		"key hash of another role": {Purpose: "tx-body", KeyHash: hashHex(cold), Role: "stake",
-			Payload: body, Era: conwayEra()},
-		"payment role": {Purpose: "tx-body", KeyHash: hashHex(cold), Role: "payment",
-			Payload: body, Era: conwayEra()},
+		"policy refuses": {
+			Purpose: "tx-body", KeyHash: hashHex(cold), Role: "pool",
+			Payload: certBody(retirement([28]byte{1})), Era: conwayEra(),
+		},
+		"key hash of another role": {
+			Purpose: "tx-body", KeyHash: hashHex(cold), Role: "stake",
+			Payload: body, Era: conwayEra(),
+		},
+		"payment role": {
+			Purpose: "tx-body", KeyHash: hashHex(cold), Role: "payment",
+			Payload: body, Era: conwayEra(),
+		},
 		"no era":  {Purpose: "tx-body", KeyHash: hashHex(cold), Role: "pool", Payload: body},
 		"tx-hash": {Purpose: "tx-hash", KeyHash: hashHex(cold), Role: "pool", Payload: hash[:]},
 		"opcert":  {Purpose: "opcert", KeyHash: hashHex(cold), Role: "pool", Payload: make([]byte, 48)},
@@ -1288,10 +1292,14 @@ func TestSignResponseBindsRequest(t *testing.T) {
 	pool := keyHash(cold)
 
 	for _, req := range []SignRequest{
-		{Purpose: "tx-body", KeyHash: hashHex(cold), Role: "pool", Nonce: nonce(1),
-			Payload: certBody(retirement(pool)), Profile: "otg@preview", Era: conwayEra()},
-		{Purpose: "opcert-next", KeyHash: hashHex(cold), Role: "pool", Nonce: nonce(2),
-			Payload: opCertPayload(bytes.Repeat([]byte{0x4b}, 32), 3, 1100), Profile: "otg@preview"},
+		{
+			Purpose: "tx-body", KeyHash: hashHex(cold), Role: "pool", Nonce: nonce(1),
+			Payload: certBody(retirement(pool)), Profile: "otg@preview", Era: conwayEra(),
+		},
+		{
+			Purpose: "opcert-next", KeyHash: hashHex(cold), Role: "pool", Nonce: nonce(2),
+			Payload: opCertPayload(bytes.Repeat([]byte{0x4b}, 32), 3, 1100), Profile: "otg@preview",
+		},
 	} {
 		r := sign(t, s, req)
 		if r.Error != "" {

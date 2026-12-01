@@ -18,14 +18,76 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"net/http"
 	"sync"
 	"testing"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+func TestIsPreconditionFailure(t *testing.T) {
+	t.Parallel()
+	var nilAPIError *googleapi.Error
+	httpPrecondition := &googleapi.Error{Code: http.StatusPreconditionFailed}
+	httpPreconditionWithNilCause := &googleapi.Error{Code: http.StatusPreconditionFailed}
+	httpPreconditionWithNilCause.Wrap(nilAPIError)
+	httpForbidden := &googleapi.Error{Code: http.StatusForbidden}
+	grpcPrecondition := status.Error(codes.FailedPrecondition, "counter changed")
+	for _, test := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "typed-nil API error", err: nilAPIError},
+		{name: "unrelated HTTP error", err: httpForbidden},
+		{
+			name: "wrapped HTTP precondition",
+			err:  fmt.Errorf("store counter: %w", httpPrecondition),
+			want: true,
+		},
+		{
+			name: "wrapped HTTP precondition with typed-nil cause",
+			err:  fmt.Errorf("store counter: %w", httpPreconditionWithNilCause),
+			want: true,
+		},
+		{
+			name: "wrapped gRPC precondition",
+			err:  fmt.Errorf("store counter: %w", grpcPrecondition),
+			want: true,
+		},
+		{
+			name: "joined HTTP and gRPC errors",
+			err:  errors.Join(httpForbidden, grpcPrecondition),
+			want: true,
+		},
+		{
+			name: "wrapped join of typed-nil HTTP error and gRPC precondition",
+			err:  fmt.Errorf("store counter: %w", errors.Join(nilAPIError, grpcPrecondition)),
+			want: true,
+		},
+		{
+			name: "joined typed-nil and valid HTTP preconditions",
+			err:  errors.Join(nilAPIError, httpPrecondition),
+			want: true,
+		},
+		{
+			name: "typed-nil HTTP error after a non-retryable cause",
+			err:  errors.Join(httpForbidden, nilAPIError, grpcPrecondition),
+			want: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isPreconditionFailure(test.err); got != test.want {
+				t.Fatalf("isPreconditionFailure() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
 
 type memoryCounterObject struct {
 	mu         sync.Mutex

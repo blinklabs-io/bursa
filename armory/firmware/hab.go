@@ -17,10 +17,9 @@ package main
 import (
 	"unsafe"
 
+	"github.com/blinklabs-io/bursa/armory/hab"
 	"github.com/usbarmory/tamago/arm"
 	"github.com/usbarmory/tamago/soc/nxp/imx6ul"
-
-	"github.com/blinklabs-io/bursa/armory/hab"
 )
 
 // Implemented in hab_arm.s.
@@ -162,7 +161,6 @@ func habStatus() (status, config, state uint8, events [][]byte, more bool, err e
 // signature, and the events are the only sign of whether it verified.
 func reportHAB(r *Report) {
 	status, config, state, events, more, err := habStatus()
-
 	if err != nil {
 		r.Logf("%v", err)
 		return
