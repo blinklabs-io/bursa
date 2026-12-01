@@ -171,8 +171,13 @@ assert_contains "$publish_contents" 'suffix=-${{ matrix.arch }}' \
   'the per-architecture build suffixes its tags with the architecture'
 
 ci_contents="$(<"$ci_workflow")"
-assert_contains "$ci_contents" 'bash .github/scripts/test-image-manifests.sh' \
-  'Docker CI runs this contract test'
+if [[ "$ci_contents" == *'/reuseable-ci-docker-multiarch.yml@'* ]]; then
+  assert_contains "$ci_contents" 'pre-build-script: .github/scripts/test-image-manifests.sh' \
+    'Docker CI passes this contract test to the reusable workflow'
+else
+  assert_contains "$ci_contents" 'bash .github/scripts/test-image-manifests.sh' \
+    'Docker CI runs this contract test'
+fi
 assert_contains "$ci_contents" '.github/scripts/**' \
   'Docker CI triggers when the manifest script changes'
 assert_contains "$ci_contents" '.github/workflows/publish.yml' \
