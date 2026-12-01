@@ -23,6 +23,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 
 	"cloud.google.com/go/storage"
@@ -480,15 +482,22 @@ func (s *cloudCounterObject) Store(
 }
 
 func isPreconditionFailure(err error) bool {
+	// Skip nil receivers before inspecting a malformed cause's methods.
+	value := reflect.ValueOf(err)
+	if value.Kind() == reflect.Pointer && value.IsNil() {
+		return false
+	}
 	var apiErr *googleapi.Error
-	if errors.As(err, &apiErr) {
-		if apiErr == nil {
-			// status.Code can also dereference a typed-nil error via Error().
-			return false
+	if errors.As(err, &apiErr) && apiErr != nil && apiErr.Code == http.StatusPreconditionFailed {
+		return true
+	}
+	// A joined nil Google API error can panic during Unwrap or Error.
+	// Check its siblings separately before using status.Code.
+	if errors.Is(err, (*googleapi.Error)(nil)) {
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			return slices.ContainsFunc(joined.Unwrap(), isPreconditionFailure)
 		}
-		if apiErr.Code == http.StatusPreconditionFailed {
-			return true
-		}
+		return isPreconditionFailure(errors.Unwrap(err))
 	}
 	return status.Code(err) == codes.FailedPrecondition
 }

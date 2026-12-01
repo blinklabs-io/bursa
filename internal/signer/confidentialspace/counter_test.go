@@ -34,6 +34,8 @@ func TestIsPreconditionFailure(t *testing.T) {
 	t.Parallel()
 	var nilAPIError *googleapi.Error
 	httpPrecondition := &googleapi.Error{Code: http.StatusPreconditionFailed}
+	httpPreconditionWithNilCause := &googleapi.Error{Code: http.StatusPreconditionFailed}
+	httpPreconditionWithNilCause.Wrap(nilAPIError)
 	httpForbidden := &googleapi.Error{Code: http.StatusForbidden}
 	grpcPrecondition := status.Error(codes.FailedPrecondition, "counter changed")
 	for _, test := range []struct {
@@ -49,6 +51,11 @@ func TestIsPreconditionFailure(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "wrapped HTTP precondition with typed-nil cause",
+			err:  fmt.Errorf("store counter: %w", httpPreconditionWithNilCause),
+			want: true,
+		},
+		{
 			name: "wrapped gRPC precondition",
 			err:  fmt.Errorf("store counter: %w", grpcPrecondition),
 			want: true,
@@ -56,6 +63,21 @@ func TestIsPreconditionFailure(t *testing.T) {
 		{
 			name: "joined HTTP and gRPC errors",
 			err:  errors.Join(httpForbidden, grpcPrecondition),
+			want: true,
+		},
+		{
+			name: "wrapped join of typed-nil HTTP error and gRPC precondition",
+			err:  fmt.Errorf("store counter: %w", errors.Join(nilAPIError, grpcPrecondition)),
+			want: true,
+		},
+		{
+			name: "joined typed-nil and valid HTTP preconditions",
+			err:  errors.Join(nilAPIError, httpPrecondition),
+			want: true,
+		},
+		{
+			name: "typed-nil HTTP error after a non-retryable cause",
+			err:  errors.Join(httpForbidden, nilAPIError, grpcPrecondition),
 			want: true,
 		},
 	} {
