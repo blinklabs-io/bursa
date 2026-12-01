@@ -18,14 +18,54 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"net/http"
 	"sync"
 	"testing"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+func TestIsPreconditionFailure(t *testing.T) {
+	t.Parallel()
+	var nilAPIError *googleapi.Error
+	httpPrecondition := &googleapi.Error{Code: http.StatusPreconditionFailed}
+	httpForbidden := &googleapi.Error{Code: http.StatusForbidden}
+	grpcPrecondition := status.Error(codes.FailedPrecondition, "counter changed")
+	for _, test := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "typed-nil API error", err: nilAPIError},
+		{name: "unrelated HTTP error", err: httpForbidden},
+		{
+			name: "wrapped HTTP precondition",
+			err:  fmt.Errorf("store counter: %w", httpPrecondition),
+			want: true,
+		},
+		{
+			name: "wrapped gRPC precondition",
+			err:  fmt.Errorf("store counter: %w", grpcPrecondition),
+			want: true,
+		},
+		{
+			name: "joined HTTP and gRPC errors",
+			err:  errors.Join(httpForbidden, grpcPrecondition),
+			want: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isPreconditionFailure(test.err); got != test.want {
+				t.Fatalf("isPreconditionFailure() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
 
 type memoryCounterObject struct {
 	mu         sync.Mutex

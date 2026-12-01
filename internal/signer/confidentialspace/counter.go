@@ -481,8 +481,16 @@ func (s *cloudCounterObject) Store(
 
 func isPreconditionFailure(err error) bool {
 	var apiErr *googleapi.Error
-	return (errors.As(err, &apiErr) && apiErr.Code == http.StatusPreconditionFailed) ||
-		status.Code(err) == codes.FailedPrecondition
+	if errors.As(err, &apiErr) {
+		if apiErr == nil {
+			// status.Code can also dereference a typed-nil error via Error().
+			return false
+		}
+		if apiErr.Code == http.StatusPreconditionFailed {
+			return true
+		}
+	}
+	return status.Code(err) == codes.FailedPrecondition
 }
 
 // Close releases the Cloud Storage client.
