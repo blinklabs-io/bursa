@@ -4,7 +4,7 @@ go 1.26.11
 
 require (
 	cloud.google.com/go/kms v1.37.0
-	cloud.google.com/go/secretmanager v1.23.0
+	cloud.google.com/go/secretmanager v1.24.0
 	cloud.google.com/go/storage v1.71.1
 	filippo.io/age v1.3.2
 	filippo.io/edwards25519 v1.2.0
