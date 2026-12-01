@@ -97,7 +97,7 @@ func TestRunHashMetadata(t *testing.T) {
 
 	// Create test file
 	metadataFile := filepath.Join(tempDir, "metadata.json")
-	err = os.WriteFile(metadataFile, []byte(testMetadata), 0644)
+	err = os.WriteFile(metadataFile, []byte(testMetadata), 0o644)
 	require.NoError(t, err)
 
 	// Test pool metadata hashing
@@ -126,9 +126,9 @@ func TestRunHashMetadataPreservesFileBytes(t *testing.T) {
 	file1 := filepath.Join(tempDir, "metadata1.json")
 	file2 := filepath.Join(tempDir, "metadata2.json")
 
-	err = os.WriteFile(file1, []byte(metadata1), 0644)
+	err = os.WriteFile(file1, []byte(metadata1), 0o644)
 	require.NoError(t, err)
-	err = os.WriteFile(file2, []byte(metadata2), 0644)
+	err = os.WriteFile(file2, []byte(metadata2), 0o644)
 	require.NoError(t, err)
 
 	// Capture output from both calls
@@ -163,7 +163,7 @@ func TestRunHashMetadataErrors(t *testing.T) {
 
 	// Test with invalid JSON
 	invalidJSONFile := filepath.Join(tempDir, "invalid.json")
-	err = os.WriteFile(invalidJSONFile, []byte(`{"invalid": json}`), 0644)
+	err = os.WriteFile(invalidJSONFile, []byte(`{"invalid": json}`), 0o644)
 	require.NoError(t, err)
 
 	err = RunHashMetadata(invalidJSONFile, "pool")
@@ -182,7 +182,7 @@ func TestRunHashMetadataKnownHash(t *testing.T) {
 	testData := `{"test": "data"}`
 
 	file := filepath.Join(tempDir, "test.json")
-	err = os.WriteFile(file, []byte(testData), 0644)
+	err = os.WriteFile(file, []byte(testData), 0o644)
 	require.NoError(t, err)
 
 	// Capture the hash output

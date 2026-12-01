@@ -12,15 +12,14 @@ import (
 	apollobackend "github.com/Salvionied/apollo/v2/backend"
 	"github.com/blinklabs-io/bursa"
 	"github.com/blinklabs-io/bursa/bip32"
+	"github.com/blinklabs-io/bursa/ui/internal/chain"
+	"github.com/blinklabs-io/bursa/ui/internal/spend"
+	"github.com/blinklabs-io/bursa/ui/internal/wallet"
 	gocbor "github.com/blinklabs-io/gouroboros/cbor"
 	lcommon "github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/blinklabs-io/gouroboros/ledger/conway"
 	"github.com/blinklabs-io/gouroboros/ledger/mary"
 	"github.com/blinklabs-io/gouroboros/ledger/shelley"
-
-	"github.com/blinklabs-io/bursa/ui/internal/chain"
-	"github.com/blinklabs-io/bursa/ui/internal/spend"
-	"github.com/blinklabs-io/bursa/ui/internal/wallet"
 )
 
 // testMnemonic is the standard BIP-39 "abandon … art" 24-word test vector.
@@ -1301,6 +1300,7 @@ func (f *fakeSpendChain) Tip() (uint64, error) { return 10_000_000, nil }
 func (f *fakeSpendChain) Utxos(_ lcommon.Address) ([]lcommon.Utxo, error) {
 	return nil, nil
 }
+
 func (f *fakeSpendChain) SubmitTx(_ []byte) (lcommon.Blake2b256, error) {
 	return f.submitHash, f.submitErr
 }
@@ -1319,6 +1319,7 @@ func (f *fakeSpendChain) UtxoByRef(
 	f.utxoCalls++
 	return nil, nil
 }
+
 func (f *fakeSpendChain) ScriptCbor(_ lcommon.Blake2b224) ([]byte, error) {
 	return nil, nil
 }

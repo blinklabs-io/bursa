@@ -140,7 +140,6 @@ func TestReadBinaryChunks(t *testing.T) {
 	)
 
 	got, err := se.ReadBinary(0x20e50300)
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +160,6 @@ func TestFreeMemoryParse(t *testing.T) {
 	s, se := newScriptedSE(ok(appendTLV(nil, tag1, []byte{0x7a, 0x12})))
 
 	n, err := se.FreeMemory()
-
 	if err != nil {
 		t.Fatal(err)
 	}

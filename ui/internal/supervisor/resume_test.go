@@ -107,5 +107,4 @@ func TestStartWhileRunningReturnsErrAlreadyStarted(t *testing.T) {
 	if !errors.Is(err, ErrAlreadyStarted) {
 		t.Fatalf("Start while running = %v, want ErrAlreadyStarted", err)
 	}
-
 }

@@ -226,6 +226,7 @@ func (f *flowChain) RequiredSigners(
 ) ([]string, error) {
 	return append([]string(nil), f.signers[hash]...), nil
 }
+
 func (f *flowChain) LatestEpoch(context.Context) (chain.EpochInfo, error) {
 	now := time.Now().Unix()
 	return chain.EpochInfo{
@@ -234,12 +235,15 @@ func (f *flowChain) LatestEpoch(context.Context) (chain.EpochInfo, error) {
 		EndTime:   now + 50,
 	}, nil
 }
+
 func (f *flowChain) Genesis(context.Context) (chain.Genesis, error) {
 	return chain.Genesis{EpochLength: 100, SlotLength: 1}, nil
 }
+
 func (f *flowChain) DRep(context.Context, string) (chain.DRepInfo, error) {
 	return chain.DRepInfo{}, chain.ErrNotFound
 }
+
 func (f *flowChain) Pool(context.Context, string) (chain.PoolInfo, error) {
 	return chain.PoolInfo{}, chain.ErrNotFound
 }

@@ -56,7 +56,10 @@ func poolRegCert(
 	return []any{
 		uint64(3), pool[:], bytes.Repeat([]byte{vrf}, 32), pledge, cost,
 		cbor.Tag{Number: 30, Content: []uint64{1, 100}},
-		reward, []any{owner[:]}, []any{}, md,
+		reward,
+		[]any{owner[:]},
+		[]any{},
+		md,
 	}
 }
 

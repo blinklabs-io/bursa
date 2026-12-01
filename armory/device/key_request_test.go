@@ -87,12 +87,18 @@ func TestProvisioningZeroesRequestBody(t *testing.T) {
 		path, body string
 	}{
 		"cold import": {"/provision/cold", `{"cold_key_id":551878673,"signing_key":"` + coldKeyHex(coldSeed) + `"}`},
-		"cold refused": {"/provision/cold",
-			`{"cold_key_id":1,"signing_key":"` + coldKeyHex(coldSeed) + `"}`},
-		"cold unknown field": {"/provision/cold",
-			`{"cold_key_id":551878673,"signing_keys":"` + coldKeyHex(coldSeed) + `"}`},
-		"profile owner": {"/provision/profile",
-			`{"name":"a@preview","slot":1,"cold_key_id":551878672,"owner_signing_key":"` + coldKeyHex(coldSeed) + `"}`},
+		"cold refused": {
+			"/provision/cold",
+			`{"cold_key_id":1,"signing_key":"` + coldKeyHex(coldSeed) + `"}`,
+		},
+		"cold unknown field": {
+			"/provision/cold",
+			`{"cold_key_id":551878673,"signing_keys":"` + coldKeyHex(coldSeed) + `"}`,
+		},
+		"profile owner": {
+			"/provision/profile",
+			`{"name":"a@preview","slot":1,"cold_key_id":551878672,"owner_signing_key":"` + coldKeyHex(coldSeed) + `"}`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

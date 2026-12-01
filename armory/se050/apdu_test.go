@@ -31,7 +31,6 @@ func TestCommandEncoding(t *testing.T) {
 		{"data and le", []byte{0x01, 0x02}, true, []byte{0x80, 0x04, 0x00, 0x28, 0x02, 0x01, 0x02, 0x00}},
 	} {
 		got, err := command(0x80, 0x04, 0x00, 0x28, tc.data, tc.le)
-
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -53,7 +52,6 @@ func TestTLVRoundTrip(t *testing.T) {
 		b = appendTLV(b, tag1, val)
 
 		got, err := findTLV(b, tag1)
-
 		if err != nil {
 			t.Fatalf("len %d: %v", n, err)
 		}
@@ -76,7 +74,6 @@ func TestFindTLVTruncated(t *testing.T) {
 
 func TestParseVersion(t *testing.T) {
 	v, err := parseVersion([]byte{0x07, 0x02, 0x00, 0x3f, 0xff, 0x01, 0x0a})
-
 	if err != nil {
 		t.Fatal(err)
 	}

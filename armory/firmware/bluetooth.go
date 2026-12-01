@@ -19,13 +19,12 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/blinklabs-io/bursa/armory/ble"
 	"github.com/usbarmory/tamago/bits"
 	usbarmory "github.com/usbarmory/tamago/board/usbarmory/mk2"
 	"github.com/usbarmory/tamago/soc/nxp/gpio"
 	"github.com/usbarmory/tamago/soc/nxp/imx6ul"
 	"github.com/usbarmory/tamago/soc/nxp/iomuxc"
-
-	"github.com/blinklabs-io/bursa/armory/ble"
 )
 
 // GPIO_PSR, the pad status register. GPIO_DR, which gpio.Pin.Value reads,

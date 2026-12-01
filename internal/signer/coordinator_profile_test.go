@@ -56,9 +56,11 @@ func (b profiledFakeBackend) ref() backend.KeyRef {
 	}
 	return profiledFakeKey{fakeKey: b.key, backend: b.name, profile: b.profile}
 }
+
 func (b profiledFakeBackend) ListKeys(context.Context) ([]backend.KeyRef, error) {
 	return []backend.KeyRef{b.ref()}, nil
 }
+
 func (b profiledFakeBackend) GetKey(_ context.Context, h backend.KeyHash) (backend.KeyRef, error) {
 	if h == b.key.hash {
 		return b.ref(), nil

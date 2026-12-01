@@ -247,11 +247,13 @@ func TestConfidentialSpaceCommandChecksTLSFlags(t *testing.T) {
 		},
 		{"neither", nil, "one of --tls-secret or --tls-cert-file"},
 		{
-			"partial file pair", []string{"--tls-cert-file", "/c"},
+			"partial file pair",
+			[]string{"--tls-cert-file", "/c"},
 			"--tls-key-file required without --tls-secret",
 		},
 		{
-			"malformed secret", []string{"--tls-secret", "tls"},
+			"malformed secret",
+			[]string{"--tls-secret", "tls"},
 			"must be projects/<project>/secrets/<secret>",
 		},
 	}

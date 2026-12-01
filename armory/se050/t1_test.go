@@ -81,7 +81,6 @@ func mustHex(t *testing.T, s string) []byte {
 	t.Helper()
 
 	b, err := hex.DecodeString(s)
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +113,6 @@ const testATR = "00a0000003960403e800fe020b03e80801000000006400000a4a434f5034204
 
 func TestParseATR(t *testing.T) {
 	atr, err := parseATR(mustHex(t, testATR))
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +166,6 @@ func TestTransceiveSingleBlock(t *testing.T) {
 	t1 := newTestT1(bus)
 
 	res, err := t1.Transceive([]byte{0x80, 0x04, 0x00, 0x20, 0x00})
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +226,6 @@ func TestTransceiveChainedResponse(t *testing.T) {
 	}
 
 	res, err := newTestT1(bus).Transceive([]byte{0x00})
-
 	if err != nil {
 		t.Fatal(err)
 	}

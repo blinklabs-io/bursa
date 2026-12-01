@@ -26,12 +26,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/usbarmory/tamago/soc/nxp/imx6ul"
-
+	"github.com/blinklabs-io/bursa/armory/device"
 	gnet "github.com/usbarmory/go-net"
 	usbnet "github.com/usbarmory/go-net/imx-usb"
-
-	"github.com/blinklabs-io/bursa/armory/device"
+	"github.com/usbarmory/tamago/soc/nxp/imx6ul"
 )
 
 const (
@@ -161,7 +159,6 @@ func main() {
 	routes(svc, s, mu)
 
 	l, err := net.Listen("tcp4", ":80")
-
 	if err != nil {
 		log.Fatalf("listen: %v", err)
 	}

@@ -121,6 +121,7 @@ func (o *fakeOutput) String() string { return o.address.String() }
 func (fc *fakeChain) ProtocolParams() (backend.ProtocolParameters, error) {
 	return fc.pp, nil
 }
+
 func (fc *fakeChain) GenesisParams() (backend.GenesisParameters, error) {
 	return backend.GenesisParameters{
 		ActiveSlotsCoefficient: 0.05,
@@ -138,6 +139,7 @@ func (fc *fakeChain) Tip() (uint64, error) { return 10_000_000, nil }
 func (fc *fakeChain) Utxos(address lcommon.Address) ([]lcommon.Utxo, error) {
 	return fc.utxos[address.String()], nil
 }
+
 func (fc *fakeChain) SubmitTx(tx []byte) (lcommon.Blake2b256, error) {
 	fc.submitMu.Lock()
 	fc.submitCbor = append(fc.submitCbor[:0], tx...)
@@ -169,6 +171,7 @@ func (fc *fakeChain) UtxoByRef(
 	}
 	return nil, nil
 }
+
 func (fc *fakeChain) ScriptCbor(_ lcommon.Blake2b224) ([]byte, error) {
 	return nil, nil
 }

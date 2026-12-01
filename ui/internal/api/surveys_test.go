@@ -44,6 +44,7 @@ func (f *fakeSurveys) List(
 ) ([]survey.Summary, error) {
 	return f.list, f.err
 }
+
 func (f *fakeSurveys) Get(_ context.Context, id string) (survey.Detail, error) {
 	if f.err != nil {
 		return survey.Detail{}, f.err

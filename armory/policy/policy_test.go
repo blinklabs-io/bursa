@@ -84,8 +84,10 @@ func TestEvaluate(t *testing.T) {
 			reg(regDeleg(k.Owner, k.Pool)),
 			true,
 		},
-		{"owner registration then delegation", RoleOwner, conway,
-			reg(registration(k.Owner), delegation(k.Owner, k.Pool)), true},
+		{
+			"owner registration then delegation", RoleOwner, conway,
+			reg(registration(k.Owner), delegation(k.Owner, k.Pool)), true,
+		},
 		{
 			"owner shelley stake registration",
 			RoleOwner,
@@ -93,22 +95,29 @@ func TestEvaluate(t *testing.T) {
 			reg(stakeReg(k.Owner)),
 			true,
 		},
-		{"payer pays any fee", RoleCold, conway,
+		{
+			"payer pays any fee", RoleCold, conway,
 			baseBody().with(2, uint64(50_000_000)).
 				with(4, certs(retire(k.Pool))).
 				cbor(),
-			true},
-		{"outputs to several payer addresses", RoleCold, conway,
+			true,
+		},
+		{
+			"outputs to several payer addresses", RoleCold, conway,
 			baseBody().with(1, []any{output(enterprise(0, payer)), output(base(0, foreign, foreign))}).
 				with(4, certs(retire(k.Pool))).
 				cbor(),
-			true},
-		{"matching network id", RoleCold, conway,
+			true,
+		},
+		{
+			"matching network id", RoleCold, conway,
 			baseBody().with(15, uint64(0)).
 				with(4, certs(retire(k.Pool))).
 				cbor(),
-			true},
-		{"dijkstra pool reg with leios key", RoleCold, dijkstra,
+			true,
+		},
+		{
+			"dijkstra pool reg with leios key", RoleCold, dijkstra,
 			reg(
 				poolRegFields(
 					k.Pool,
@@ -116,13 +125,17 @@ func TestEvaluate(t *testing.T) {
 					rewardAddr(rewardHash, false),
 					k.Owner,
 				),
-			), true},
+			), true,
+		},
 
-		{"pool reg with foreign reward account", RoleCold, conway,
+		{
+			"pool reg with foreign reward account", RoleCold, conway,
 			reg(
 				poolRegFields(k.Pool, nil, rewardAddr(foreign, false), k.Owner),
-			), false},
-		{"pool reg with script reward of the pinned hash", RoleCold, conway,
+			), false,
+		},
+		{
+			"pool reg with script reward of the pinned hash", RoleCold, conway,
 			reg(
 				poolRegFields(
 					k.Pool,
@@ -130,8 +143,10 @@ func TestEvaluate(t *testing.T) {
 					rewardAddr(rewardHash, true),
 					k.Owner,
 				),
-			), false},
-		{"pool reg with mainnet reward account", RoleOwner, conway,
+			), false,
+		},
+		{
+			"pool reg with mainnet reward account", RoleOwner, conway,
 			reg(
 				poolRegFields(
 					k.Pool,
@@ -139,7 +154,8 @@ func TestEvaluate(t *testing.T) {
 					append([]byte{0xe1}, rewardHash[:]...),
 					k.Owner,
 				),
-			), false},
+			), false,
+		},
 		{
 			"two pool registrations, cold",
 			RoleCold,
@@ -182,8 +198,10 @@ func TestEvaluate(t *testing.T) {
 			reg(retire(foreign)),
 			false,
 		},
-		{"foreign stake registration beside pool reg", RoleCold, conway,
-			reg(poolReg(k.Pool, k.Owner), registration(foreign)), false},
+		{
+			"foreign stake registration beside pool reg", RoleCold, conway,
+			reg(poolReg(k.Pool, k.Owner), registration(foreign)), false,
+		},
 		{
 			"owner delegation to foreign pool",
 			RoleOwner,
@@ -205,11 +223,13 @@ func TestEvaluate(t *testing.T) {
 			baseBody().with(19, votes(2, k.Pool)).cbor(),
 			false,
 		},
-		{"withdrawal", RoleOwner, conway,
+		{
+			"withdrawal", RoleOwner, conway,
 			baseBody().with(5, map[string]uint64{}).
 				with(4, certs(stakeReg(k.Owner))).
 				cbor(),
-			false},
+			false,
+		},
 		{
 			"mint",
 			RoleCold,
@@ -249,17 +269,21 @@ func TestEvaluate(t *testing.T) {
 			baseBody().without(3).with(4, certs(retire(k.Pool))).cbor(),
 			false,
 		},
-		{"validity start without ttl", RoleCold, conway,
+		{
+			"validity start without ttl", RoleCold, conway,
 			baseBody().without(3).
 				with(8, uint64(1)).
 				with(4, certs(retire(k.Pool))).
 				cbor(),
-			false},
-		{"ttl with validity start", RoleCold, conway,
+			false,
+		},
+		{
+			"ttl with validity start", RoleCold, conway,
 			baseBody().with(8, uint64(1)).
 				with(4, certs(retire(k.Pool))).
 				cbor(),
-			true},
+			true,
+		},
 		{
 			"null ttl",
 			RoleCold,
@@ -267,11 +291,13 @@ func TestEvaluate(t *testing.T) {
 			baseBody().with(3, nil).with(4, certs(retire(k.Pool))).cbor(),
 			false,
 		},
-		{"undefined ttl", RoleCold, conway,
+		{
+			"undefined ttl", RoleCold, conway,
 			baseBody().with(3, cbor.RawMessage{0xf7}).
 				with(4, certs(retire(k.Pool))).
 				cbor(),
-			false},
+			false,
+		},
 		{
 			"text ttl",
 			RoleCold,
@@ -354,16 +380,20 @@ func TestEvaluate(t *testing.T) {
 			reg(stakeReg(k.Owner)),
 			false,
 		},
-		{"mainnet output on testnet profile", RoleCold, conway,
+		{
+			"mainnet output on testnet profile", RoleCold, conway,
 			baseBody().with(1, []any{output(enterprise(1, payer))}).
 				with(4, certs(retire(k.Pool))).
 				cbor(),
-			false},
-		{"mainnet network id on testnet profile", RoleCold, conway,
+			false,
+		},
+		{
+			"mainnet network id on testnet profile", RoleCold, conway,
 			baseBody().with(15, uint64(1)).
 				with(4, certs(retire(k.Pool))).
 				cbor(),
-			false},
+			false,
+		},
 		{
 			"cold with only owner certs",
 			RoleCold,
@@ -398,7 +428,6 @@ func TestEvaluate(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			d, err := Evaluate(testProfile, k, c.role, c.era, c.body)
-
 			if err != nil {
 				t.Log(err)
 			}
@@ -429,7 +458,6 @@ func TestEvaluateSummary(t *testing.T) {
 		uint(ledger.TxTypeConway),
 		body,
 	)
-
 	if err != nil {
 		t.Fatal(err)
 	}

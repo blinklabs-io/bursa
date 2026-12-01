@@ -33,14 +33,12 @@ const selfTestTxHash = "b7afc623dd5d207914afee7dd00b7835489099cf7eacf72d6506bc53
 // signing policy depends on it.
 func selfTestLedger(r *Report) bool {
 	b, err := hex.DecodeString(strings.TrimSpace(selfTestTxHex))
-
 	if err != nil {
 		r.Logf("ledger: fixture: %v", err)
 		return false
 	}
 
 	tx, err := ledger.NewTransactionFromCbor(ledger.TxTypeConway, b)
-
 	if err != nil {
 		r.Logf("ledger: decode: %v", err)
 		return false

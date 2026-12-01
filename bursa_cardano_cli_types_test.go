@@ -191,18 +191,24 @@ func TestGovernanceKeyTypesLoadAndBech32(t *testing.T) {
 		func() (KeyFile, error) { return GetCommitteeHotExtendedSKey(hot) },
 	)
 	roles := []role{
-		{name: "drep", vkey: dv, xkey: dx,
+		{
+			name: "drep", vkey: dv, xkey: dx,
 			cliV: "DRepVerificationKey_ed25519", cliX: "DRepExtendedSigningKey_ed25519_bip32", cliS: "DRepSigningKey_ed25519",
 			legV: "DRepVerificationKeyShelley_ed25519", legX: "DRepExtendedSigningKeyShelley_ed25519_bip32", legS: "DRepSigningKeyShelley_ed25519",
-			vPrefix: "drep_vk", xPrefix: "drep_xsk", sPrefix: "drep_sk"},
-		{name: "cold", vkey: cv, xkey: cx,
+			vPrefix: "drep_vk", xPrefix: "drep_xsk", sPrefix: "drep_sk",
+		},
+		{
+			name: "cold", vkey: cv, xkey: cx,
 			cliV: "ConstitutionalCommitteeColdVerificationKey_ed25519", cliX: "ConstitutionalCommitteeColdExtendedSigningKey_ed25519_bip32", cliS: "ConstitutionalCommitteeColdSigningKey_ed25519",
 			legV: "CommitteeColdVerificationKeyShelley_ed25519", legX: "CommitteeColdExtendedSigningKeyShelley_ed25519_bip32", legS: "CommitteeColdSigningKeyShelley_ed25519",
-			vPrefix: "cc_cold_vk", xPrefix: "cc_cold_xsk", sPrefix: "cc_cold_sk"},
-		{name: "hot", vkey: hv, xkey: hx,
+			vPrefix: "cc_cold_vk", xPrefix: "cc_cold_xsk", sPrefix: "cc_cold_sk",
+		},
+		{
+			name: "hot", vkey: hv, xkey: hx,
 			cliV: "ConstitutionalCommitteeHotVerificationKey_ed25519", cliX: "ConstitutionalCommitteeHotExtendedSigningKey_ed25519_bip32", cliS: "ConstitutionalCommitteeHotSigningKey_ed25519",
 			legV: "CommitteeHotVerificationKeyShelley_ed25519", legX: "CommitteeHotExtendedSigningKeyShelley_ed25519_bip32", legS: "CommitteeHotSigningKeyShelley_ed25519",
-			vPrefix: "cc_hot_vk", xPrefix: "cc_hot_xsk", sPrefix: "cc_hot_sk"},
+			vPrefix: "cc_hot_vk", xPrefix: "cc_hot_xsk", sPrefix: "cc_hot_sk",
+		},
 	}
 	for _, r := range roles {
 		wantVKey := decodeCborBytes(t, r.vkey.CborHex)

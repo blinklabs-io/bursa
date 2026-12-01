@@ -48,6 +48,7 @@ type fakeChain struct {
 func (f fakeChain) LatestEpoch(context.Context) (uint64, error) {
 	return f.epoch, f.epochErr
 }
+
 func (f fakeChain) LatestBlockHeight(context.Context) (uint64, error) {
 	return f.height, f.heightErr
 }

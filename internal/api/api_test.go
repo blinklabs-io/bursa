@@ -1655,7 +1655,6 @@ func TestRestoreWallet(t *testing.T) {
 			)
 		}
 	})
-
 }
 
 func parseMetric(metricsData []byte, metricName string) float64 {
