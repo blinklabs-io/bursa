@@ -155,5 +155,7 @@ func MakeUTxO(addr string, txHashHex string, idx uint32, lovelace uint64) UTxO {
 	}
 }
 
-var _ Chain = (*FakeChain)(nil)
-var _ = errors.New
+var (
+	_ Chain = (*FakeChain)(nil)
+	_       = errors.New
+)

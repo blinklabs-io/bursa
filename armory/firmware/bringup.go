@@ -22,10 +22,9 @@ import (
 	"strings"
 	"sync"
 
-	usbarmory "github.com/usbarmory/tamago/board/usbarmory/mk2"
-
 	"github.com/blinklabs-io/bursa/armory/device"
 	"github.com/blinklabs-io/bursa/armory/se050"
+	usbarmory "github.com/usbarmory/tamago/board/usbarmory/mk2"
 )
 
 // Bring-up test objects, all transient and deleted after use.
@@ -161,7 +160,6 @@ func testGenerated(r *Report, se *se050.SE050) bool {
 	}()
 
 	pub, err := se.PublicKeyEd25519(generatedID)
-
 	if err != nil {
 		r.Logf("  read public key: %v", err)
 		return false
@@ -170,7 +168,6 @@ func testGenerated(r *Report, se *se050.SE050) bool {
 	r.Logf("  public key %x", []byte(pub))
 
 	sig, err := se.SignEd25519(generatedID, bringupMessage)
-
 	if err != nil {
 		r.Logf("  sign: %v", err)
 		return false
@@ -193,7 +190,6 @@ func testImported(r *Report, se *se050.SE050) bool {
 	r.Logf("imported key test (object %#08x, transient)", importedID)
 
 	seed, err := se.Random(ed25519.SeedSize)
-
 	if err != nil {
 		r.Logf("  random: %v", err)
 		return false
@@ -220,7 +216,6 @@ func testImported(r *Report, se *se050.SE050) bool {
 	}()
 
 	pub, err := se.PublicKeyEd25519(importedID)
-
 	if err != nil {
 		r.Logf("  read public key: %v", err)
 		return false
@@ -238,7 +233,6 @@ func testImported(r *Report, se *se050.SE050) bool {
 	r.Logf("  public key matches crypto/ed25519")
 
 	sig, err := se.SignEd25519(importedID, bringupMessage)
-
 	if err != nil {
 		r.Logf("  sign: %v", err)
 		return false
@@ -266,7 +260,6 @@ func runBringup(r *Report, s *signer, svc *device.Service) {
 	}
 
 	se, err := se050.Open(newSE050Bus())
-
 	if err != nil {
 		r.Logf("open: %v", err)
 		r.finish(false)
@@ -293,7 +286,6 @@ func runBringup(r *Report, s *signer, svc *device.Service) {
 	r.Logf("EdDSA supported")
 
 	rnd, err := se.Random(16)
-
 	if err != nil {
 		r.Logf("random: %v", err)
 		r.finish(false)

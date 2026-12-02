@@ -36,7 +36,6 @@ const (
 // enableSE050 power cycles the SE050 through its enable line.
 func enableSE050() error {
 	pin, err := imx6ul.GPIO2.Init(SE050_ENA)
-
 	if err != nil {
 		return err
 	}

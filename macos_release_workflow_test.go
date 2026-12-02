@@ -131,16 +131,16 @@ func TestMacOSCLIUploadsOnlyVerifiedArchive(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "bin")
-			if err := os.Mkdir(bin, 0755); err != nil {
+			if err := os.Mkdir(bin, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			curl := filepath.Join(bin, "curl")
-			if err := os.WriteFile(curl, []byte("#!/bin/bash\nprintf '%s\\n' \"$*\" > \"$TEST_CURL_LOG\"\n"), 0755); err != nil {
+			if err := os.WriteFile(curl, []byte("#!/bin/bash\nprintf '%s\\n' \"$*\" > \"$TEST_CURL_LOG\"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			archive := filepath.Join(dir, tc.filename)
 			if tc.exists {
-				if err := os.WriteFile(archive, []byte("signed"), 0600); err != nil {
+				if err := os.WriteFile(archive, []byte("signed"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -202,15 +202,15 @@ func TestMacOSWalletUploadsAndAttestsVerifiedPackage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "bin")
-			if err := os.Mkdir(bin, 0755); err != nil {
+			if err := os.Mkdir(bin, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(bin, "curl"), []byte("#!/bin/bash\nprintf '%s\\n' \"$*\" > \"$TEST_CURL_LOG\"\n"), 0755); err != nil {
+			if err := os.WriteFile(filepath.Join(bin, "curl"), []byte("#!/bin/bash\nprintf '%s\\n' \"$*\" > \"$TEST_CURL_LOG\"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			pkg := filepath.Join(dir, tc.filename)
 			if tc.exists {
-				if err := os.WriteFile(pkg, []byte("signed"), 0600); err != nil {
+				if err := os.WriteFile(pkg, []byte("signed"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -258,10 +258,10 @@ func TestMacOSSettingsLoader(t *testing.T) {
 			t.Run(job+"/"+tc.name, func(t *testing.T) {
 				dir := t.TempDir()
 				settingsDir := filepath.Join(dir, ".github", "governance")
-				if err := os.MkdirAll(settingsDir, 0755); err != nil {
+				if err := os.MkdirAll(settingsDir, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(settingsDir, filename), []byte(tc.content), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(settingsDir, filename), []byte(tc.content), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				output := filepath.Join(dir, "output")

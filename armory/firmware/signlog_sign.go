@@ -19,14 +19,13 @@ package main
 import (
 	"sync"
 
-	usbarmory "github.com/usbarmory/tamago/board/usbarmory/mk2"
-	"github.com/usbarmory/tamago/soc/nxp/usdhc"
-
 	"github.com/blinklabs-io/bursa/armory/device"
 	"github.com/blinklabs-io/bursa/armory/profile"
 	"github.com/blinklabs-io/bursa/armory/signlog"
 	"github.com/blinklabs-io/bursa/armory/signlog/chipstore"
 	"github.com/blinklabs-io/bursa/armory/signlog/sdmedium"
+	usbarmory "github.com/usbarmory/tamago/board/usbarmory/mk2"
+	"github.com/usbarmory/tamago/soc/nxp/usdhc"
 )
 
 // usdhcCard adapts the uSDHC1 driver to sdmedium.Card.

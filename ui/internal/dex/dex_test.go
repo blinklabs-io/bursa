@@ -10,11 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blinklabs-io/bursa/ui/internal/chain"
 	"github.com/blinklabs-io/gouroboros/cbor"
 	shaicommon "github.com/blinklabs-io/shai/common"
 	shaidex "github.com/blinklabs-io/shai/dex"
-
-	"github.com/blinklabs-io/bursa/ui/internal/chain"
 )
 
 // A 28-byte token policy used across fixtures.

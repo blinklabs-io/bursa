@@ -24,8 +24,10 @@ import (
 )
 
 // compile-time assertions
-var _ Backend = (*SoftwareBackend)(nil)
-var _ LoadedKeyProvider = (*softwareKey)(nil)
+var (
+	_ Backend           = (*SoftwareBackend)(nil)
+	_ LoadedKeyProvider = (*softwareKey)(nil)
+)
 
 func TestSoftwareBackend_AddSignVerify(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)

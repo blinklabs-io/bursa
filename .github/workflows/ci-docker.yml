@@ -3,8 +3,7 @@ name: "Docker CI"
 
 on:
   push:
-    branches:
-      - ci/docker-shared-pilot
+    branches: [ci/docker-shared-pilot]
   pull_request:
     branches:
       - main
@@ -27,7 +26,7 @@ concurrency:
 
 jobs:
   orchestrate:
-    uses: blinklabs-io/shared-actions/.github/workflows/reuseable-ci-docker-multiarch.yml@3e23f23926d6b0d9a06481ad534587741d635797
+    uses: blinklabs-io/shared-actions/.github/workflows/reuseable-ci-docker-multiarch.yml@4ada2c7957ca5e1c73ded876b955000f057b8c57
     with:
       architectures: '["amd64","arm64"]'
       check-dockerfile: true

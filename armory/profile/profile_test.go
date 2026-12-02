@@ -38,13 +38,11 @@ func TestProfileRoundTrip(t *testing.T) {
 	want := testProfile()
 
 	b, err := Encode(want)
-
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	got, err := Decode(b)
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +160,6 @@ func TestEncodeFixedSize(t *testing.T) {
 
 	for _, p := range []Profile{small, large} {
 		b, err := Encode(p)
-
 		if err != nil {
 			t.Fatal(err)
 		}

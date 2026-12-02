@@ -51,6 +51,7 @@ func arr(
 ) []byte {
 	return cat(head(4, len(items)), cat(items...))
 }
+
 func mapv(pairs ...[]byte) []byte {
 	return cat(head(5, len(pairs)/2), cat(pairs...))
 }
