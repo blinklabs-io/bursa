@@ -1254,8 +1254,12 @@ func Start(
 	}
 
 	apiServer := newHTTPServer(mainHandler)
+	// TLS 1.3 is a precondition for Go's X25519MLKEM768 hybrid key exchange,
+	// which CurvePreferences left unset enables by default. It does not guarantee
+	// it: a TLS 1.3 client without ML-KEM support still negotiates a classical
+	// exchange.
 	apiServer.TLSConfig = &tls.Config{
-		MinVersion: tls.VersionTLS12,
+		MinVersion: tls.VersionTLS13,
 	}
 	if apiListener == nil {
 		apiServer.Addr = fmt.Sprintf(

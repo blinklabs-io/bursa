@@ -88,7 +88,8 @@ anything that can read the process memory or the key directory.
 - Run under a dedicated, unprivileged service user; use the provided systemd
   hardening (`NoNewPrivileges`, `ProtectSystem=strict`, `MemoryDenyWriteExecute`,
   etc.).
-- Terminate/serve TLS (TLS 1.2+); never expose a plaintext non-loopback listener.
+- Serve TLS 1.3, or terminate TLS at a co-located proxy that requires it; never
+  expose a plaintext non-loopback listener.
 - Prefer mTLS client certificates (with `require_client_cert`) or
   authorized-keys request signing for machine callers. When using JWT, use
   JWKS with `iss` and `aud` enforced and rotate signing keys at the IdP.

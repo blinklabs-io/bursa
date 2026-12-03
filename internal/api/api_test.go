@@ -817,8 +817,25 @@ func TestStartServesTLSForAuthenticatedNonLoopbackAPI(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 		require.NotNil(t, resp.TLS)
-		assert.GreaterOrEqual(t, resp.TLS.Version, uint16(tls.VersionTLS12))
+		assert.Equal(t, uint16(tls.VersionTLS13), resp.TLS.Version)
+		assert.Equal(t, tls.X25519MLKEM768, resp.TLS.CurveID)
 	}
+
+	tls12 := clientTLS.Clone()
+	tls12.MaxVersion = tls.VersionTLS12
+	conn, err := tls.Dial("tcp", apiListener.Addr().String(), tls12)
+	if err == nil {
+		_ = conn.Close()
+	}
+	require.ErrorContains(t, err, "protocol version not supported")
+
+	classical := clientTLS.Clone()
+	classical.CurvePreferences = []tls.CurveID{tls.X25519}
+	conn, err = tls.Dial("tcp", apiListener.Addr().String(), classical)
+	require.NoError(t, err)
+	assert.Equal(t, uint16(tls.VersionTLS13), conn.ConnectionState().Version)
+	assert.Equal(t, tls.X25519, conn.ConnectionState().CurveID)
+	require.NoError(t, conn.Close())
 
 	swaggerResp, err := client.Get(baseURL + "/swagger/doc.json")
 	assert.NoError(t, err)

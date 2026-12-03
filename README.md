@@ -124,6 +124,10 @@ Wallet creation is `POST /api/wallet/create`; wallet responses are marked
 for example `https://wallet.example.com:8080/swagger/index.html`. Plain HTTP
 remains available only for loopback development when no TLS files are set.
 
+The API's HTTPS listener requires TLS 1.3; a client or proxy limited to TLS 1.2
+fails the handshake. Go prefers a mutually supported hybrid key exchange group
+and uses a classical group when no hybrid group is shared.
+
 ```yaml
 api:
   address: 0.0.0.0
