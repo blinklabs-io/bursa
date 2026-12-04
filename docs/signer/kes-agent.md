@@ -422,10 +422,12 @@ kes_agent:
 
 `path` is required with `type: sqlite`, and `dsn_env` and every profile's
 `guard_file` must be unset (the agent refuses them). `path` is a file path, not
-a SQLite URI or `:memory:`. The agent creates the file, readable by its owner
+a SQLite URI or `:memory:`, and must not contain `?`. The agent creates the file, readable by its owner
 only, and the `watermark` and `counter_watermark` tables in it if
-they do not exist. An existing file that group or other users can access is
-refused, as for other secret files. The guard records are the same as in the
+they do not exist. An existing file that group or other users can access, a
+symlink, or anything that is not a regular file is refused, as for other secret
+files; so is an existing `-wal`, `-shm` or `-journal` file next to it that fails
+the same check. The guard records are the same as in the
 PostgreSQL store, including their keys and the network scope above.
 
 The file is the guard, and with the age settings it is also the key:

@@ -654,28 +654,58 @@ func openKesAgentSqliteStore(path string) (*kesAgentStore, error) {
 	}, nil
 }
 
+// sqliteSideFileSuffixes name the files SQLite keeps next to a database. They
+// hold database content, so an existing one is checked like the database.
+var sqliteSideFileSuffixes = []string{"-wal", "-shm", "-journal"}
+
 // ensurePrivateSecretFile creates path with owner-only access when it is
-// missing. A file that exists must be a regular file with no group or other
-// access.
+// missing. A file that exists, and any SQLite side file next to it, must be a
+// regular file, not a symlink, with no group or other access.
 func ensurePrivateSecretFile(path string) error {
+	for _, suffix := range sqliteSideFileSuffixes {
+		if err := checkExistingPrivateFile(path + suffix); err != nil &&
+			!errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	err := checkExistingPrivateFile(path)
+	if err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	f, err := bursa.CreateSecretKeyFile(path)
 	if err == nil {
 		return f.Close()
 	}
-	if !errors.Is(err, fs.ErrExist) {
+	if errors.Is(err, fs.ErrExist) {
+		// Created by someone else since the check; hold it to the same rules.
+		return checkExistingPrivateFile(path)
+	}
+	return err
+}
+
+// checkExistingPrivateFile refuses path unless it is a regular file, not a
+// symlink, that only its owner can access. It looks at the path without
+// opening it, so a FIFO or device cannot block it, and returns an error
+// wrapping fs.ErrNotExist when there is no such path.
+func checkExistingPrivateFile(path string) error {
+	linfo, err := os.Lstat(path)
+	if err != nil {
 		return err
 	}
-	f, err = os.Open(path)
+	if !linfo.Mode().IsRegular() {
+		return fmt.Errorf("%q is not a regular file (mode %s)", path, linfo.Mode())
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close() //nolint:errcheck // read-only handle
-	info, err := f.Stat()
+	finfo, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%q is not a regular file (mode %s)", path, info.Mode())
+	if !os.SameFile(linfo, finfo) {
+		return fmt.Errorf("%q changed while it was being checked", path)
 	}
 	return bursa.CheckSecretFilePermissions(f)
 }
@@ -755,6 +785,15 @@ func kesAgentStoreDSN(sc config.KESAgentStoreConfig) (string, error) {
 	if sc.Path != "" && sc.Type != "sqlite" {
 		return "", errors.New(
 			"kes_agent.store.path is set but kes_agent.store.type is not \"sqlite\"",
+		)
+	}
+	// The SQLite DSN is path plus "?_pragma=...", and SQLite drops everything
+	// from the first "?" of such a DSN, so the file it opens would not be the
+	// file named here.
+	if strings.Contains(sc.Path, "?") {
+		return "", fmt.Errorf(
+			"kes_agent.store.path must not contain \"?\", got %q",
+			sc.Path,
 		)
 	}
 	switch sc.Type {

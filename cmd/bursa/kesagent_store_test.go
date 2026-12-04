@@ -111,6 +111,22 @@ func TestKesAgentStoreDSN(t *testing.T) {
 			wantErr: "must be a file path",
 		},
 		{
+			name: "sqlite in-memory path with a query",
+			in: config.KESAgentStoreConfig{
+				Type: "sqlite",
+				Path: ":memory:?x=1",
+			},
+			wantErr: "must not contain \"?\"",
+		},
+		{
+			name: "sqlite file path with a query",
+			in: config.KESAgentStoreConfig{
+				Type: "sqlite",
+				Path: "/var/lib/bursa/a.db?y=1",
+			},
+			wantErr: "must not contain \"?\"",
+		},
+		{
 			name: "path without sqlite",
 			in: config.KESAgentStoreConfig{
 				Path: "/var/lib/bursa/kes-agent.db",
