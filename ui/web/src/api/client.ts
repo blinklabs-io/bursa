@@ -29,6 +29,7 @@ import type {
   SignTxRequest,
   SubmitSignedRequest,
   PoolInfo,
+  PoolSort,
   PoolDirectoryResponse,
   GovernanceActionsResponse,
   DRepInfo,
@@ -274,18 +275,19 @@ export const getDRep = (id: string) => apiGet<DRepInfo>(`/wallet/drep/${encodeUR
 // Shared query-string builder for the read-only pool/DRep directories: both
 // serialize the same search (q) and pagination (page/count) params the same
 // way, so this keeps their semantics from drifting apart.
-function directoryQuery(params?: { q?: string; page?: number; count?: number }): string {
+function directoryQuery(params?: { q?: string; page?: number; count?: number; sort?: PoolSort }): string {
   const qs = new URLSearchParams();
   if (params?.q) qs.set("q", params.q);
   if (params?.page && params.page > 1) qs.set("page", String(params.page));
   if (params?.count) qs.set("count", String(params.count));
+  if (params?.sort) qs.set("sort", params.sort);
   return qs.toString() ? `?${qs.toString()}` : "";
 }
 
 // Read-only stake-pool directory (node-local; distinct from the DEX AMM pools).
 // Browse/search the pools the node has indexed, for delegation. Search (q) and
 // pagination (page/count) are applied server-side over the node's list.
-export const getPoolDirectory = (params?: { q?: string; page?: number; count?: number }) =>
+export const getPoolDirectory = (params?: { q?: string; page?: number; count?: number; sort?: PoolSort }) =>
   apiGet<PoolDirectoryResponse>(`/wallet/pools${directoryQuery(params)}`);
 
 // Read-only DRep directory (node-local): browse/search the delegated

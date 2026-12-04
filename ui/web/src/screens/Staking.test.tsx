@@ -131,6 +131,16 @@ test("(b) an unknown pool ID shows 'not found by your node' inline", async () =>
   await waitFor(() => expect(screen.getByText(/not found by your node/i)).toBeInTheDocument());
 });
 
+test("the delegation readout keeps the node-verified pool name and ticker", async () => {
+  mockDelegation({ active: false });
+  vi.spyOn(client, "getPool").mockResolvedValue({ ...MOCK_POOL, metadata: { name: "Alpine Pool", ticker: "ALP", verified_by_node: true } });
+  render(<Staking />);
+  const input = screen.getByPlaceholderText(/pool1\.\.\./i);
+  fireEvent.change(input, { target: { value: "pool1abc" } });
+  fireEvent.blur(input);
+  expect(await screen.findByText("ALP · Alpine Pool")).toBeInTheDocument();
+});
+
 test("stale pool verification responses are ignored after the pool input changes", async () => {
   mockDelegation({ active: false });
   const pending = deferred<PoolInfo>();
