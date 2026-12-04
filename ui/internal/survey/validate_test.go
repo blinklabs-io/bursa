@@ -30,4 +30,11 @@ func TestDefinitionBoundsItsTotalTallySize(t *testing.T) {
 		Kind: KindCustom, Prompt: "c", Anchor: &Anchor{URI: "https://x"}, OptionCount: math.MaxUint64,
 	})
 	isErr(t, custom.Validate())
+
+	// A numeric range allocates no options either, so the same holds for it.
+	ranged := def(MaxTallyEntries / MaxOptions)
+	ranged.Questions = append(ranged.Questions, Question{
+		Kind: KindNumericRange, Prompt: "r", Range: &Range{Min: 0, Max: 10}, OptionCount: math.MaxUint64,
+	})
+	isErr(t, ranged.Validate())
 }
