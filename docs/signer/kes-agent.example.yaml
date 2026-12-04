@@ -75,7 +75,9 @@ kes_agent:
   # guard_file above. With "postgres", comment out guard_file above (setting
   # both is refused, here and in each profile); the DSN is read
   # from the variable dsn_env names, and a non-loopback host requires
-  # sslmode=verify-full. YAML only.
+  # sslmode=verify-full. With "sqlite" (one agent on one host, no database
+  # server) set path instead of dsn_env, and comment out guard_file the same
+  # way. YAML only.
   # store:
   #   type: "postgres"
   #   dsn_env: "KESAGENT_PG_DSN"
@@ -89,6 +91,19 @@ kes_agent:
   #   age_recipients: ["age1..."]
   #   age_identity_file: "/etc/bursa/kes-agent-age.txt"
   #   key_poll_interval: "10s"  # how often to look for a newly installed key
+  #
+  # Single-host alternative: a SQLite file holding the guard and, with the age
+  # settings above, the sealed KES key, so a restart keeps the key. The file
+  # is the guard and the key: keep it on durable storage readable by this
+  # user only (group/other access is refused), and never copy it to start a
+  # second agent on another host, since two hosts with separate copies could
+  # each sign a different header for one slot. The stored key has no KES
+  # forward security, as above.
+  # store:
+  #   type: "sqlite"
+  #   path: "/var/lib/bursa/kes-agent/agent.db"
+  #   age_recipients: ["age1..."]
+  #   age_identity_file: "/etc/bursa/kes-agent-age.txt"
 
   # Several pools, on one network or several, can be served by one agent in
   # sign mode. profiles replaces the single-pool settings above

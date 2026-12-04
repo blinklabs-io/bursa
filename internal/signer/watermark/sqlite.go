@@ -88,6 +88,10 @@ func NewSqliteWatermark(path string) (*SqliteWatermark, error) {
 	return &SqliteWatermark{db: db}, nil
 }
 
+// DB returns the open database, so a store of another kind can keep its
+// tables in the same file. The caller must not close it; Close does.
+func (s *SqliteWatermark) DB() *sql.DB { return s.db }
+
 // Close closes the underlying database.
 func (s *SqliteWatermark) Close() error { return s.db.Close() }
 

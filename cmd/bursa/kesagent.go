@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -282,9 +283,9 @@ func runKesAgent(configFile string) int {
 	if store != nil {
 		// Deferred before agent.Close, so it runs after it.
 		defer store.Close()
-		sharedGuard = store
+		sharedGuard = store.guard
 		if sealer != nil {
-			ks, err := openKesAgentKeyStore(store)
+			ks, err := store.openKeys()
 			if err != nil {
 				logger.Error("failed to open the shared KES key store", "error", err)
 				return 1
@@ -312,10 +313,10 @@ func runKesAgent(configFile string) int {
 	}
 	defer agent.Close()
 	if metricsSrv != nil {
-		// A nil *PostgresWatermark in the interface would not compare nil.
+		// A nil *kesAgentStore in the interface would not compare nil.
 		var pinger watermark.Pinger
 		if store != nil {
-			pinger = store
+			pinger = store.pinger
 		}
 		metricsSrv.Handler = kesAgentHealthMux(metricsSrv.Handler, pinger, agent)
 	}
@@ -571,14 +572,33 @@ func attestedListener(
 // creating its tables at startup.
 const kesAgentStoreOpenTimeout = 30 * time.Second
 
+// kesAgentStore is an open shared guard store and what the agent needs of it.
+type kesAgentStore struct {
+	guard  kesagent.SharedGuardStore
+	pinger watermark.Pinger
+	// openKeys creates the sealed key table in the store's database and
+	// returns the key store over the same connection (pool or handle).
+	openKeys func() (kesagent.KeyStore, error)
+	closeFn  func()
+}
+
+// Close closes the store's database.
+func (s *kesAgentStore) Close() { s.closeFn() }
+
 // openKesAgentStore opens the shared guard store sc selects. It returns nil
 // for the file store, the default, where each profile keeps a guard file.
 func openKesAgentStore(
 	sc config.KESAgentStoreConfig,
-) (*watermark.PostgresWatermark, error) {
+) (*kesAgentStore, error) {
 	dsn, err := kesAgentStoreDSN(sc)
-	if err != nil || dsn == "" {
+	if err != nil {
 		return nil, err
+	}
+	if sc.Type == "sqlite" {
+		return openKesAgentSqliteStore(sc.Path)
+	}
+	if dsn == "" {
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
@@ -587,7 +607,77 @@ func openKesAgentStore(
 	defer cancel()
 	// NewPostgresWatermark refuses a non-loopback host without
 	// hostname-verified TLS (sslmode=verify-full).
-	return watermark.NewPostgresWatermark(ctx, dsn)
+	wm, err := watermark.NewPostgresWatermark(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &kesAgentStore{
+		guard:  wm,
+		pinger: wm,
+		openKeys: func() (kesagent.KeyStore, error) {
+			ctx, cancel := context.WithTimeout(
+				context.Background(),
+				kesAgentStoreOpenTimeout,
+			)
+			defer cancel()
+			return kesagent.NewPostgresKeyStore(ctx, wm.Pool())
+		},
+		closeFn: wm.Close,
+	}, nil
+}
+
+// openKesAgentSqliteStore opens the guard and key store in the SQLite file at
+// path. The file holds the slot guard and the sealed key, so a missing file is
+// created readable by its owner only and an existing one that group or other
+// can access is refused, as for other secret files. SQLite gives its -wal and
+// -shm files the main file's mode.
+func openKesAgentSqliteStore(path string) (*kesAgentStore, error) {
+	if err := ensurePrivateSecretFile(path); err != nil {
+		return nil, fmt.Errorf("kes_agent.store.path: %w", err)
+	}
+	wm, err := watermark.NewSqliteWatermark(path)
+	if err != nil {
+		return nil, fmt.Errorf("kes_agent.store.path: %w", err)
+	}
+	return &kesAgentStore{
+		guard:  wm,
+		pinger: wm,
+		openKeys: func() (kesagent.KeyStore, error) {
+			ctx, cancel := context.WithTimeout(
+				context.Background(),
+				kesAgentStoreOpenTimeout,
+			)
+			defer cancel()
+			return kesagent.NewSqliteKeyStore(ctx, wm.DB())
+		},
+		closeFn: func() { _ = wm.Close() },
+	}, nil
+}
+
+// ensurePrivateSecretFile creates path with owner-only access when it is
+// missing. A file that exists must be a regular file with no group or other
+// access.
+func ensurePrivateSecretFile(path string) error {
+	f, err := bursa.CreateSecretKeyFile(path)
+	if err == nil {
+		return f.Close()
+	}
+	if !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	f, err = os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close() //nolint:errcheck // read-only handle
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%q is not a regular file (mode %s)", path, info.Mode())
+	}
+	return bursa.CheckSecretFilePermissions(f)
 }
 
 // defaultKesAgentKeyPollInterval is kes_agent.store.key_poll_interval when
@@ -607,9 +697,9 @@ func kesAgentKeySealer(
 		}
 		return nil, 0, nil
 	}
-	if sc.Type != "postgres" {
+	if sc.Type != "postgres" && sc.Type != "sqlite" {
 		return nil, 0, errors.New(
-			"kes_agent.store.age_recipients and age_identity_file need kes_agent.store.type \"postgres\"",
+			"kes_agent.store.age_recipients and age_identity_file need kes_agent.store.type \"postgres\" or \"sqlite\"",
 		)
 	}
 	if len(sc.AgeRecipients) == 0 || sc.AgeIdentityFile == "" {
@@ -637,33 +727,21 @@ func kesAgentKeySealer(
 	return sealer, poll, nil
 }
 
-// openKesAgentKeyStore creates the sealed key table in the shared guard
-// store's database and returns the key store over the same connection pool.
-func openKesAgentKeyStore(
-	store *watermark.PostgresWatermark,
-) (*kesagent.PostgresKeyStore, error) {
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		kesAgentStoreOpenTimeout,
-	)
-	defer cancel()
-	return kesagent.NewPostgresKeyStore(ctx, store.Pool())
-}
-
 // validateKesAgentStoreGuards refuses a profile guard file when sc names the
-// shared PostgreSQL store, which replaces it. kesagent.New refuses the same
+// PostgreSQL or SQLite store, which replaces it. kesagent.New refuses the same
 // combination; checking it here does so before the store is opened.
 func validateKesAgentStoreGuards(
 	sc config.KESAgentStoreConfig,
 	profiles []kesagent.ProfileConfig,
 ) error {
-	if sc.Type != "postgres" {
+	if sc.Type != "postgres" && sc.Type != "sqlite" {
 		return nil
 	}
 	for _, p := range profiles {
 		if p.GuardPath != "" {
 			return fmt.Errorf(
-				"kes_agent.store \"postgres\" replaces guard_file; leave it unset for profile %q",
+				"kes_agent.store %q replaces guard_file; leave it unset for profile %q",
+				sc.Type,
 				p.Name,
 			)
 		}
@@ -672,13 +750,37 @@ func validateKesAgentStoreGuards(
 }
 
 // kesAgentStoreDSN validates sc and returns the PostgreSQL connection string
-// it names, or "" for the file store.
+// it names, or "" for the file and sqlite stores, which have none.
 func kesAgentStoreDSN(sc config.KESAgentStoreConfig) (string, error) {
+	if sc.Path != "" && sc.Type != "sqlite" {
+		return "", errors.New(
+			"kes_agent.store.path is set but kes_agent.store.type is not \"sqlite\"",
+		)
+	}
 	switch sc.Type {
 	case "", "file":
 		if sc.DSNEnv != "" {
 			return "", errors.New(
 				"kes_agent.store.dsn_env is set but kes_agent.store.type is not \"postgres\"",
+			)
+		}
+		return "", nil
+	case "sqlite":
+		if sc.DSNEnv != "" {
+			return "", errors.New(
+				"kes_agent.store.dsn_env is set but kes_agent.store.type is not \"postgres\"",
+			)
+		}
+		if sc.Path == "" {
+			return "", errors.New(
+				"kes_agent.store.type \"sqlite\" requires kes_agent.store.path",
+			)
+		}
+		// An in-memory database would lose the guard and the key on restart.
+		if sc.Path == ":memory:" || strings.HasPrefix(sc.Path, "file:") {
+			return "", fmt.Errorf(
+				"kes_agent.store.path must be a file path, got %q",
+				sc.Path,
 			)
 		}
 		return "", nil
@@ -698,7 +800,7 @@ func kesAgentStoreDSN(sc config.KESAgentStoreConfig) (string, error) {
 		return dsn, nil
 	default:
 		return "", fmt.Errorf(
-			"kes_agent.store.type must be \"file\" or \"postgres\", got %q",
+			"kes_agent.store.type must be \"file\", \"postgres\" or \"sqlite\", got %q",
 			sc.Type,
 		)
 	}
