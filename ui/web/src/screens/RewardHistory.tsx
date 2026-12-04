@@ -91,15 +91,15 @@ export function RewardHistory({ network = "preview" }: RewardHistoryProps = {}) 
 
       <div className="reward-filters">
         <div>
-          <label htmlFor={`${id}-range`}>Epoch range</label>
+          <label className="field-label" htmlFor={`${id}-range`}>Epoch range</label>
           <Select id={`${id}-range`} value={range} onChange={(event) => setRange(event.target.value)} options={[
-            { value: "all", label: "All reported epochs" },
+            { value: "all", label: "All epochs" },
             { value: "10", label: "Latest 10 epochs" },
             { value: "30", label: "Latest 30 epochs" },
           ]} />
         </div>
         <div>
-          <label htmlFor={`${id}-type`}>Reward type</label>
+          <label className="field-label" htmlFor={`${id}-type`}>Reward type</label>
           <Select id={`${id}-type`} value={type} onChange={(event) => setType(event.target.value)} options={[
             { value: "all", label: "All types" },
             ...types.map((value) => ({ value, label: value === "unknown" ? "Unspecified" : value.charAt(0).toUpperCase() + value.slice(1) })),
