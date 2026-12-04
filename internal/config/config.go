@@ -122,19 +122,24 @@ type KESAgentConfig struct {
 
 // KESAgentStoreConfig selects where the KES agent keeps its slot guard.
 type KESAgentStoreConfig struct {
-	// Type is "file" (the default when empty: each profile's guard_file) or
-	// "postgres" (a shared PostgreSQL database; guard_file must be unset).
+	// Type is "file" (the default when empty: each profile's guard_file),
+	// "postgres" (a shared PostgreSQL database) or "sqlite" (a SQLite file
+	// for one agent on one host). guard_file must be unset with the last two.
 	Type string `yaml:"type"`
 	// DSNEnv names an environment variable holding the PostgreSQL connection
 	// string, so credentials stay out of the config file. A non-loopback
 	// host requires sslmode=verify-full.
 	DSNEnv string `yaml:"dsn_env"`
+	// Path is the SQLite database file of type "sqlite". It holds the slot
+	// guard and, with the age settings, the sealed KES key, so it must be on
+	// durable storage that only this agent's user can access.
+	Path string `yaml:"path"`
 	// AgeRecipients and AgeIdentityFile, set together and only with type
-	// "postgres", make the replicas share each profile's KES key: a staged
-	// key is sealed with age to AgeRecipients and kept in the database, and
-	// every replica unseals the installed key with the identities in
-	// AgeIdentityFile. Without them each replica keeps its own key in
-	// memory only.
+	// "postgres" or "sqlite", keep each profile's KES key in the store: a
+	// staged key is sealed with age to AgeRecipients and kept in the
+	// database, and the installed key is unsealed with the identities in
+	// AgeIdentityFile, by every replica (postgres) or at every restart
+	// (sqlite). Without them each agent keeps its key in memory only.
 	AgeRecipients   []string `yaml:"age_recipients"`
 	AgeIdentityFile string   `yaml:"age_identity_file"`
 	// KeyPollInterval is how often each replica checks the database for a

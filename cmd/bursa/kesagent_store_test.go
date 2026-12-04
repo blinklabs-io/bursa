@@ -70,8 +70,77 @@ func TestKesAgentStoreDSN(t *testing.T) {
 		},
 		{
 			name:    "unknown type",
+			in:      config.KESAgentStoreConfig{Type: "mysql"},
+			wantErr: "must be \"file\", \"postgres\" or \"sqlite\"",
+		},
+		{
+			name: "sqlite reads path",
+			in: config.KESAgentStoreConfig{
+				Type: "sqlite",
+				Path: "/var/lib/bursa/kes-agent.db",
+			},
+		},
+		{
+			name:    "sqlite without path",
 			in:      config.KESAgentStoreConfig{Type: "sqlite"},
-			wantErr: "must be \"file\" or \"postgres\"",
+			wantErr: "requires kes_agent.store.path",
+		},
+		{
+			name: "sqlite with dsn_env",
+			in: config.KESAgentStoreConfig{
+				Type:   "sqlite",
+				Path:   "/var/lib/bursa/kes-agent.db",
+				DSNEnv: "BURSA_TEST_KESAGENT_STORE_DSN",
+			},
+			wantErr: "dsn_env is set but kes_agent.store.type is not \"postgres\"",
+		},
+		{
+			name: "sqlite with an in-memory path",
+			in: config.KESAgentStoreConfig{
+				Type: "sqlite",
+				Path: ":memory:",
+			},
+			wantErr: "must be a file path",
+		},
+		{
+			name: "sqlite with a URI path",
+			in: config.KESAgentStoreConfig{
+				Type: "sqlite",
+				Path: "file::memory:",
+			},
+			wantErr: "must be a file path",
+		},
+		{
+			name: "sqlite in-memory path with a query",
+			in: config.KESAgentStoreConfig{
+				Type: "sqlite",
+				Path: ":memory:?x=1",
+			},
+			wantErr: "must not contain \"?\"",
+		},
+		{
+			name: "sqlite file path with a query",
+			in: config.KESAgentStoreConfig{
+				Type: "sqlite",
+				Path: "/var/lib/bursa/a.db?y=1",
+			},
+			wantErr: "must not contain \"?\"",
+		},
+		{
+			name: "path without sqlite",
+			in: config.KESAgentStoreConfig{
+				Path: "/var/lib/bursa/kes-agent.db",
+			},
+			wantErr: "path is set but kes_agent.store.type is not \"sqlite\"",
+		},
+		{
+			name: "path with postgres",
+			in: config.KESAgentStoreConfig{
+				Type:   "postgres",
+				DSNEnv: "BURSA_TEST_KESAGENT_STORE_DSN",
+				Path:   "/var/lib/bursa/kes-agent.db",
+			},
+			wantErr: "path is set but kes_agent.store.type is not \"sqlite\"",
 		},
 	}
 	for _, tc := range tests {
@@ -168,6 +237,33 @@ func TestKesAgentKeySealer(t *testing.T) {
 			wantPoll: 2 * time.Second,
 		},
 		{
+			name: "sqlite with age settings keeps the key in the file",
+			in: config.KESAgentStoreConfig{
+				Type:            "sqlite",
+				Path:            "/var/lib/bursa/kes-agent.db",
+				AgeRecipients:   recipients,
+				AgeIdentityFile: idFile,
+			},
+			want:     true,
+			wantPoll: 10 * time.Second,
+		},
+		{
+			name: "sqlite guard alone keeps the key local",
+			in: config.KESAgentStoreConfig{
+				Type: "sqlite",
+				Path: "/var/lib/bursa/kes-agent.db",
+			},
+		},
+		{
+			name: "age settings with the file store",
+			in: config.KESAgentStoreConfig{
+				Type:            "file",
+				AgeRecipients:   recipients,
+				AgeIdentityFile: idFile,
+			},
+			wantErr: "need kes_agent.store.type \"postgres\" or \"sqlite\"",
+		},
+		{
 			name: "age settings without postgres",
 			in: config.KESAgentStoreConfig{
 				AgeRecipients:   recipients,
@@ -253,5 +349,14 @@ func TestValidateKesAgentStoreGuards(t *testing.T) {
 	}
 	if err := validateKesAgentStoreGuards(config.KESAgentStoreConfig{}, withFile); err != nil {
 		t.Fatalf("file store with guard_file: %v", err)
+	}
+	lite := config.KESAgentStoreConfig{Type: "sqlite", Path: "/var/lib/bursa/kes-agent.db"}
+	if err := validateKesAgentStoreGuards(lite, withFile); err == nil ||
+		!strings.Contains(err.Error(), "replaces guard_file") ||
+		!strings.Contains(err.Error(), "sqlite") {
+		t.Fatalf("sqlite with guard_file: err = %v, want a refusal naming sqlite", err)
+	}
+	if err := validateKesAgentStoreGuards(lite, withoutFile); err != nil {
+		t.Fatalf("sqlite without guard_file: %v", err)
 	}
 }

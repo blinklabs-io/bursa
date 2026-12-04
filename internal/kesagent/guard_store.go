@@ -47,8 +47,9 @@ var (
 	_ slotGuard = (*sharedGuard)(nil)
 )
 
-// SharedGuardStore is a watermark store that several agent replicas share,
-// such as watermark.PostgresWatermark. With one configured, every profile's
+// SharedGuardStore is a watermark store that several agent replicas share
+// (watermark.PostgresWatermark), or that one agent keeps in a single file
+// (watermark.SqliteWatermark). With one configured, every profile's
 // period floor and slot records live in it instead of a guard file.
 type SharedGuardStore interface {
 	watermark.Watermark
