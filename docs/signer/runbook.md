@@ -163,9 +163,14 @@ entitled to the cold key; the caller grant still decides that.
 ## 4. TLS
 
 The signer serves server-side TLS when both `tls_cert_file` and `tls_key_file`
-are set (TLS 1.2 minimum). A non-loopback listen address without TLS is refused
-at boot. Loopback listeners may run plaintext (for local development or when a
-co-located proxy terminates TLS).
+are set. A non-loopback listen address without TLS is refused at boot. Loopback
+listeners may run plaintext (for local development or when a co-located proxy
+terminates TLS).
+
+TLS 1.3 is required; a client or proxy limited to TLS 1.2 fails the handshake.
+Go prefers a mutually supported hybrid key exchange group and uses a classical
+group when no hybrid group is shared. When a proxy terminates TLS, its own
+settings decide the version and key exchange clients get.
 
 For mutual TLS, set `signer.client_ca_cert` and optionally
 `signer.require_client_cert` as described under

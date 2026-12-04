@@ -208,6 +208,10 @@ without exposing its control API or any signing capability. Configure all four
 transaction submission** in Settings. The Settings card supplies the complete
 capability URL to enter in the other wallet.
 
+The listener requires TLS 1.3, so a wallet or proxy limited to TLS 1.2 cannot
+connect. Go prefers a mutually supported hybrid key exchange group and uses
+a classical group when no hybrid group is shared.
+
 The listener accepts only `application/cbor` over TLS. Bursa validates that the
 transaction is complete, bounds request size and admission rate, rejects
 duplicates, and displays each transaction for approval before broadcasting it.
