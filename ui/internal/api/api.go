@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	bursa "github.com/blinklabs-io/bursa"
@@ -871,6 +872,10 @@ func NewHandler(
 	// bindActive pushes the active wallet's read-only account onto the read and
 	// spend services so existing endpoints operate on it. Called after unlock,
 	// activate, and add.
+	// bindMu serializes every rebind and clear. Each one touches the connector,
+	// wallet, spend and pool services in sequence; two interleaved could leave
+	// the services on one wallet and the connector identity on another.
+	var bindMu sync.Mutex
 	bindActive := func(w vault.WalletMeta) {
 		// Bind the wallet's ACTIVE account (multi-account selection), not merely
 		// the canonical index-0 account, so reads/spends follow the switch.
@@ -878,6 +883,8 @@ func NewHandler(
 		if acct == nil {
 			return
 		}
+		bindMu.Lock()
+		defer bindMu.Unlock()
 		// Connector operations call the wallet and spend services, so the
 		// connector drops the old identity before they switch and takes the new
 		// one after. Otherwise a grant for the previous wallet authorizes reads
@@ -904,6 +911,8 @@ func NewHandler(
 		}
 	}
 	clearActive := func() {
+		bindMu.Lock()
+		defer bindMu.Unlock()
 		if cfg.connector != nil {
 			cfg.connector.SetActiveAccount("", nil)
 		}
