@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { RewardHistory } from "./RewardHistory";
 import * as hooks from "../api/hooks";
 import type { RewardHistory as RewardHistoryData, RewardEntry } from "../api/types";
@@ -46,9 +46,8 @@ test("(a) renders an epoch row per reward, newest epoch first", () => {
 test("(b) formats reward amounts as ADA", () => {
   mockRewards({ rewards: [REWARD1] });
   render(<RewardHistory network="preview" />);
-  // 1234567 lovelace → 1.234567 ADA. With a single reward the per-epoch row
-  // and the total banner both show this value, so it appears twice.
-  expect(screen.getAllByText(/1\.234567 ADA/).length).toBe(2);
+  // 1234567 lovelace → 1.234567 ADA.
+  expect(within(screen.getByRole("table")).getByText("1.234567 ADA")).toBeInTheDocument();
 });
 
 test("(b2) sums reward amounts into the total banner", () => {
@@ -87,4 +86,23 @@ test("(f) shows an error state", () => {
   mockRewards(null, { error: new Error("node unavailable") });
   render(<RewardHistory network="preview" />);
   expect(screen.getByRole("alert")).toHaveTextContent("node unavailable");
+});
+
+test("filters rewards by epoch range and type and exposes exact chart amounts", () => {
+  mockRewards({ rewards: [REWARD1, { ...REWARD2, epoch: 515, type: "leader" }], provisional: true, note: "Node records are provisional" });
+  render(<RewardHistory />);
+  expect(screen.getByRole("figure", { name: "Rewards by epoch" })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Epoch range"), { target: { value: "10" } });
+  expect(within(screen.getByRole("table")).queryByText("500")).not.toBeInTheDocument();
+  expect(screen.getByText("Node records are provisional")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Reward type"), { target: { value: "member" } });
+  expect(screen.getByText("No rewards match these filters.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+  expect(within(screen.getByRole("table")).getByText("500")).toBeInTheDocument();
+});
+
+test("reports unreadable records instead of silently presenting their sum as complete", () => {
+  mockRewards({ rewards: [REWARD1, { ...REWARD2, amount: "bad" }] });
+  render(<RewardHistory />);
+  expect(screen.getByRole("status")).toHaveTextContent("1 reward record could not be read");
 });
