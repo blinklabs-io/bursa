@@ -15,8 +15,13 @@ package boot
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -216,4 +221,66 @@ func TestPrepareNodeDataDir(t *testing.T) {
 			}
 		},
 	)
+}
+
+func TestRemoteSubmissionTLSRequiresTLS13(t *testing.T) {
+	fixture := httptest.NewTLSServer(http.NotFoundHandler())
+	defer fixture.Close()
+	certificate := fixture.TLS.Certificates[0]
+	roots := x509.NewCertPool()
+	roots.AddCert(fixture.Certificate())
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{
+		Handler:           http.NotFoundHandler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	tlsListener := tls.NewListener(ln, remoteSubmissionTLSConfig(certificate))
+	go func() { _ = srv.Serve(tlsListener) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	handshake := func(cfg *tls.Config) (tls.ConnectionState, error) {
+		cfg.RootCAs = roots
+		cfg.ServerName = "example.com"
+		conn, err := tls.Dial("tcp", ln.Addr().String(), cfg)
+		if err != nil {
+			return tls.ConnectionState{}, err
+		}
+		defer conn.Close()
+		return conn.ConnectionState(), nil
+	}
+
+	_, err = handshake(&tls.Config{
+		MinVersion: tls.VersionTLS12,
+		MaxVersion: tls.VersionTLS12,
+	})
+	if err == nil ||
+		!strings.Contains(err.Error(), "protocol version not supported") {
+		t.Fatalf("TLS 1.2 client: got %v, want protocol version alert", err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		curves []tls.CurveID
+		want   tls.CurveID
+	}{
+		{"default client uses hybrid", nil, tls.X25519MLKEM768},
+		{"classical client still connects", []tls.CurveID{tls.X25519}, tls.X25519},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, err := handshake(&tls.Config{CurvePreferences: tc.curves})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Version != tls.VersionTLS13 || state.CurveID != tc.want {
+				t.Fatalf(
+					"negotiated %s with %s, want TLS 1.3 with %s",
+					tls.VersionName(state.Version), state.CurveID, tc.want,
+				)
+			}
+		})
+	}
 }
