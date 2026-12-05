@@ -260,7 +260,6 @@
 .pool-directory .card { background: transparent; border: 0; box-shadow: none; padding: 0; }
 .pool-directory .helper-text { max-width: 65ch; margin-bottom: var(--space-4); }
 .pool-directory label { display: block; margin-bottom: var(--space-2); }
-.pool-directory #pool-search { max-width: 400px; margin-bottom: var(--space-4); }
 .pool-directory .table th { background: transparent; font-size: var(--text-caption); }
 .pool-directory .table td { font-size: var(--text-label); }
 .pool-directory .table-wrap { border: 0; }
@@ -280,3 +279,15 @@
  .pool-directory .table { min-width: 800px; }
  .pool-directory .table-wrap { overflow-x: auto; }
 }
+
+.pool-directory-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; margin-block: 24px; }
+.pool-directory-controls > div { display: grid; gap: 8px; align-content: end; flex: 1 1 240px; max-width: 400px; }
+.pool-directory-controls > div:last-child { flex: 0 1 200px; }
+.pool-identity { display: grid; gap: 4px; min-width: 190px; max-width: 320px; overflow-wrap: anywhere; }
+.pool-identity > * { margin: 0; }
+.pool-identity small { font-size: 12px; line-height: 1.4; }
+.pool-name { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.pool-metadata-details { font-size: 13px; }
+.pool-metadata-details summary { cursor: pointer; color: var(--text-muted); }
+.pool-metadata-details p { margin-block: 12px 8px; }
+.pool-metadata-hash { display: block; overflow-wrap: anywhere; font-size: 12px; }

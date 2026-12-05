@@ -24,7 +24,7 @@ Group accounts beneath their wallet. Show each account label and balance on sepa
 
 Token icons use bounded PNG data from the Cardano token registry. Missing or failed logos fall back to colored initials. NFT media requires opt-in and a build with media support; unavailable images have a visible error and retry action. NFT identity and description remain available alongside supported media.
 
-Pool rows expose margin, fixed cost per epoch, pledge, live stake, active stake and saturation. Values come from the existing API; names and tickers are omitted when the node does not provide them.
+Pool rows expose margin, fixed cost per epoch, pledge, live stake, active stake and saturation. Values come from the existing API. Names and tickers identify pools only when the node reports complete, hash-verified metadata; other rows retain their pool ID. Metadata details expand in place. Search and sorting operate on the full node directory before pagination.
 
 Swap uses readable amounts when decimals are known and explicitly labels base units otherwise. A changed amount scale clears the input. Quotes show estimated output, price impact, pool fee and route, then offer parameter export. Execution remains on the chosen DEX.
 

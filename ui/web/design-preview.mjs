@@ -21,7 +21,7 @@ let mediaEnabled = true;
 const activeWallet = () => wallets.find(w => w.id === activeId);
 const view = w => ({ ...w, active: w.id === activeId, addresses: [w.accounts[w.active_account_index].first_address], stake_address: w.accounts[w.active_account_index].stake_address, accounts: w.accounts.map(a => ({ ...a, active: a.index === w.active_account_index })) });
 const poolId = 'pool1' + 'a7c9d2'.repeat(8);
-const pools = [0, 1, 2].map(i => ({ pool_id: i === 0 ? poolId : `pool1${String(i).repeat(50)}`, hex: String(i).repeat(56), vrf_key: '', active_stake: String((22400000 + i * 3100000) * 1e6), live_stake: String((24800000 + i * 2900000) * 1e6), declared_pledge: String((500000 + i * 125000) * 1e6), fixed_cost: '170000000', margin_cost: [0.02,0.015,0.025][i], live_saturation: [0.412,0.62,1.04][i] }));
+const pools = [0, 1, 2].map(i => ({ pool_id: i === 0 ? poolId : `pool1${String(i).repeat(50)}`, hex: String(i).repeat(56), vrf_key: '', active_stake: String((22400000 + i * 3100000) * 1e6), live_stake: String((24800000 + i * 2900000) * 1e6), declared_pledge: String((500000 + i * 125000) * 1e6), fixed_cost: '170000000', margin_cost: [0.02,0.015,0.025][i], live_saturation: [0.412,0.62,1.04][i], metadata: i < 2 ? { verified_by_node: true, name: ['Bursa Community Pool', 'Grove Stake Pool'][i], ticker: ['BRS', 'GROVE'][i], description: 'Synthetic pool identity for the design preview.', homepage: 'https://example.org', url: 'https://example.org/pool.json', hash: 'ab'.repeat(32) } : null }));
 const dexPools = assets.slice(0,3).map((a,i) => ({ protocol: ['minswap-v2','sundaeswap','wingriders'][i], pool_id: `demo-pool-${i}`, asset_x: 'lovelace', asset_y: a.unit, reserve_x: '500000000000', reserve_y: '22000000000000', price_xy: 44 + i * 3, price_yx: 1 / (44 + i * 3), effective_fee: 0.003, tx_hash: 'a'.repeat(64), tx_index: 0 }));
 const nfts = [
   { unit: 'a'.repeat(56) + '44756e65', name: 'Dune study #014', description: 'Sample collectible for the design preview. Photo by Peter Thomas on Unsplash.', image_cid: 'demo-dunes', cached: true },
@@ -96,7 +96,14 @@ createServer(async (req, res) => {
   if (path === '/wallet/balance') return json(activeWallet().accounts[activeWallet().active_account_index].balance);
   if (path === '/wallet/accounts') return json({ accounts: view(activeWallet()).accounts, active_account_index: activeWallet().active_account_index });
   if (path === '/wallet/addresses') return json({ usage_known: scenario !== 'receive-unknown', receive: view(activeWallet()).addresses, used: [], next_unused: scenario === 'receive-unknown' ? '' : view(activeWallet()).addresses[0] });
-  if (path === '/wallet/pools') { const found = pools.filter(p => p.pool_id.includes(url.searchParams.get('q') || '')); return json({ pools: found, total: found.length, page: 1, count: 50 }); }
+  if (path === '/wallet/pools') {
+    const query = (url.searchParams.get('q') || '').toLowerCase();
+    const sort = url.searchParams.get('sort');
+    const found = pools.filter(p => [p.pool_id, p.metadata?.name, p.metadata?.ticker].some(value => value?.toLowerCase().includes(query)));
+    const key = p => sort === 'pool_id' ? p.pool_id : (p.metadata?.[sort === 'name' ? 'name' : 'ticker'] || '\uffff');
+    found.sort((a, b) => key(a).localeCompare(key(b)));
+    return json({ pools: found, total: found.length, page: 1, count: 50 });
+  }
   if (path.startsWith('/wallet/pool/')) return json(pools.find(p => p.pool_id === path.slice('/wallet/pool/'.length)) || pools[0]);
   if (Object.hasOwn(data, path)) return json(data[path]);
   if (path.startsWith('/wallet/assets/')) {

@@ -65,7 +65,7 @@ test("search box queries the node server-side with the typed term", async () => 
   });
 
   await waitFor(() =>
-    expect(getPoolDirectory).toHaveBeenLastCalledWith({ q: "bbb", page: 1 }),
+    expect(getPoolDirectory).toHaveBeenLastCalledWith({ q: "bbb", page: 1, sort: "ticker" }),
   );
   await waitFor(() =>
     expect(
@@ -98,4 +98,59 @@ test("shows fixed costs and active stake alongside saturation", async () => {
   expect(await screen.findByText("340")).toBeInTheDocument();
   expect(screen.getByText("4,800")).toBeInTheDocument();
   expect(screen.getByRole("meter")).toHaveAttribute("aria-valuenow", "42");
+});
+
+test("shows node-verified names and tickers with the authoritative pool ID", async () => {
+  vi.spyOn(client, "getPoolDirectory").mockResolvedValue(directory([{ ...POOL_A, metadata: { name: "Alpine Pool", ticker: "ALP", description: "Community pool", homepage: "https://pool.example", hash: "ab".repeat(32), url: "https://pool.example/meta.json", verified_by_node: true } }]));
+  render(<PoolDirectory network="preview" />);
+  expect(await screen.findByText("Alpine Pool")).toBeInTheDocument();
+  expect(screen.getByText("ALP")).toBeInTheDocument();
+  expect(screen.getByText("Verified by your node")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: `Copy pool id ${POOL_A.pool_id}` })).toBeInTheDocument();
+  fireEvent.click(screen.getByText("About ALP"));
+  expect(screen.getByText("Pool website")).toHaveAttribute("href", "https://pool.example");
+});
+
+test("keeps the pool ID fallback when metadata has not been verified", async () => {
+  vi.spyOn(client, "getPoolDirectory").mockResolvedValue(directory([{ ...POOL_A, metadata: { name: "Spoof Pool", ticker: "SPOOF", verified_by_node: false } }]));
+  render(<PoolDirectory network="preview" />);
+  await screen.findByText("5.0%");
+  expect(screen.queryByText("Spoof Pool")).not.toBeInTheDocument();
+  expect(screen.getByText("Metadata unavailable")).toBeInTheDocument();
+});
+
+test("sorts by name through the server so pagination stays consistent", async () => {
+  const read = vi.spyOn(client, "getPoolDirectory").mockResolvedValue(directory([POOL_A]));
+  render(<PoolDirectory network="preview" />);
+  await screen.findByText("5.0%");
+  fireEvent.change(screen.getByLabelText("Sort pools"), { target: { value: "name" } });
+  await waitFor(() => expect(read).toHaveBeenLastCalledWith({ q: "", page: 1, sort: "name" }));
+});
+
+test("retries a failed directory read without changing the search", async () => {
+  const read = vi.spyOn(client, "getPoolDirectory").mockRejectedValueOnce(new client.ApiError(503, "node not ready")).mockResolvedValue(directory([POOL_A]));
+  render(<PoolDirectory network="preview" />);
+  await screen.findByRole("alert");
+  expect(screen.queryByText("No pools found.")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Retry pool directory" }));
+  expect(await screen.findByText("5.0%")).toBeInTheDocument();
+  expect(read).toHaveBeenLastCalledWith({ q: "", page: 1, sort: "ticker" });
+});
+
+test("failed searches remove stale pool identities and delegation actions", async () => {
+  const read = vi.spyOn(client, "getPoolDirectory").mockResolvedValue(directory([POOL_A]));
+  render(<PoolDirectory network="preview" onDelegate={vi.fn()} />);
+  await screen.findByText("5.0%");
+  read.mockRejectedValue(new client.ApiError(503, "node unavailable"));
+  fireEvent.change(screen.getByLabelText(/search by pool id/i), { target: { value: "another pool" } });
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Delegate" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
+
+test("renders metadata text safely and keeps unsafe website schemes inert", async () => {
+  vi.spyOn(client, "getPoolDirectory").mockResolvedValue(directory([{ ...POOL_A, metadata: { name: "<script>pool</script>", ticker: "SAFE", description: "text", homepage: "javascript:alert(1)", verified_by_node: true } }]));
+  render(<PoolDirectory network="preview" />);
+  expect(await screen.findByText("<script>pool</script>")).toBeInTheDocument();
+  expect(screen.queryByText("Pool website")).not.toBeInTheDocument();
 });

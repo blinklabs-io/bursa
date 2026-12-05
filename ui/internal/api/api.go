@@ -2260,7 +2260,7 @@ func NewHandler(
 			}
 			q := r.URL.Query()
 			writeJSON(w, http.StatusOK, filterAndPagePools(
-				pools, q.Get("q"), q.Get("page"), q.Get("count"),
+				sortedPools(pools, q.Get("sort")), q.Get("q"), q.Get("page"), q.Get("count"),
 			))
 		}),
 	)
@@ -2901,8 +2901,8 @@ func filterAndPage[T any](
 
 // filterAndPagePools applies the read-only directory's server-side search and
 // pagination over the node's full pool list. The search (q) is a
-// case-insensitive substring match against the pool's bech32 ID and hex ID —
-// the identity fields the node's /pools/extended list exposes.
+// case-insensitive substring match against the pool IDs and node-verified
+// name/ticker. Pending or failed metadata never becomes searchable identity.
 func filterAndPagePools(
 	pools []chain.PoolInfo,
 	q, pageStr, countStr string,
@@ -2914,7 +2914,10 @@ func filterAndPagePools(
 		countStr,
 		func(p chain.PoolInfo, needle string) bool {
 			return strings.Contains(strings.ToLower(p.PoolID), needle) ||
-				strings.Contains(strings.ToLower(p.Hex), needle)
+				strings.Contains(strings.ToLower(p.Hex), needle) ||
+				(p.Metadata != nil && p.Metadata.VerifiedByNode &&
+					(strings.Contains(strings.ToLower(p.Metadata.Name), needle) ||
+						strings.Contains(strings.ToLower(p.Metadata.Ticker), needle)))
 		},
 	)
 	return poolDirectoryResponse{
