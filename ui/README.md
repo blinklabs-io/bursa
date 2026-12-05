@@ -291,3 +291,22 @@ normally a camera permission.
 ## License
 
 Apache 2.0, as with the rest of Bursa. See [LICENSE](../LICENSE).
+
+### Stake pool identity
+
+Pool names, tickers, descriptions and homepages come from Dingo's existing
+loopback `GET /api/v0/pools/extended` response. In the pinned Dingo v0.92.0,
+its off-chain fetcher checks the raw document's blake2b-256 against the pool's
+registered hash and validates the pool schema before exposing those fields.
+Bursa trusts that node result; it does not independently fetch or re-hash the
+document. Pending, failed, incomplete and malformed metadata use the pool ID
+fallback. A hash proves the document matches its registered anchor, rather
+than endorsing the operator's claims.
+
+The wallet introduces no outbound metadata fetcher, database dependency or
+consent setting. Browsing/searching remains node-local; opening the optional
+pool-website link is an explicit browser action. Search matches node-verified
+names/tickers and pool IDs. `GET /wallet/pools` accepts optional `sort=ticker`,
+`sort=name` or `sort=pool_id`, applied before pagination; the response adds
+optional `metadata`, including `verified_by_node`. Older nodes without the
+metadata field continue to provide the ID-only directory.

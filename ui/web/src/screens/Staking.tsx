@@ -283,6 +283,9 @@ function Compose(props: ComposeProps) {
         {pool && (
           <p className="verified-readout">
             <span className="verified-tick">✓ Verified by your node</span>
+            {pool.metadata?.verified_by_node && pool.metadata.ticker && pool.metadata.name && (
+              <> · <bdi>{pool.metadata.ticker} · {pool.metadata.name}</bdi></>
+            )}
             {" · "}margin {pct(pool.margin_cost)}
             {" · "}pledge {formatAda(pool.declared_pledge)} ADA
             {" · "}fixed {formatAda(pool.fixed_cost)} ADA
