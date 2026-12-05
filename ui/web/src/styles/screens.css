@@ -280,3 +280,19 @@
  .pool-directory .table { min-width: 800px; }
  .pool-directory .table-wrap { overflow-x: auto; }
 }
+
+.reward-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; margin-block: 24px 8px; }
+.reward-filters > div { display: grid; gap: 8px; min-width: 180px; }
+.reward-selected { margin-block: 16px; }
+.reward-chart { margin: 24px 0; }
+.reward-chart figcaption { font-weight: 600; margin-block-end: 16px; }
+.reward-chart ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.reward-chart li { display: grid; grid-template-columns: 90px minmax(40px, 1fr) minmax(130px, auto); gap: 16px; align-items: center; font-size: 13px; }
+.reward-chart li > .mono { text-align: end; overflow-wrap: anywhere; }
+.reward-bar-track { height: 8px; background: var(--surface); }
+.reward-bar { display: block; height: 100%; background: var(--accent); }
+@media (max-width: 600px) {
+  .reward-filters > div { min-width: 0; flex: 1 1 140px; }
+  .reward-chart li { grid-template-columns: 80px minmax(0, 1fr); gap: 8px; }
+  .reward-bar-track { grid-column: 1 / -1; grid-row: 2; }
+}
