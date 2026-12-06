@@ -120,6 +120,22 @@ func (m *memKeyStore) Install(
 	return rec.Generation, nil
 }
 
+func (m *memKeyStore) Drop(
+	_ context.Context,
+	pool, network string,
+	installed, staged bool,
+) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if installed {
+		delete(m.recs, memKey(pool, network, "installed"))
+	}
+	if staged {
+		delete(m.recs, memKey(pool, network, "staged"))
+	}
+	return nil
+}
+
 // replica is what one agent replica opens: a guard store and a key store.
 // Mem replicas share one instance of each; PostgreSQL replicas each open
 // their own connection pool onto one database.
@@ -502,11 +518,12 @@ func TestPostgresKeyRestartReloads(t *testing.T) {
 	checkRestartReloads(t, r, func() replica { return testPGReplica(t) })
 }
 
-// TestDropKeyIsLocal: drop-key wipes this replica's copy and the poll does
-// not bring it back; the next install does.
-func TestDropKeyIsLocal(t *testing.T) {
-	t.Parallel()
-	ra, rb := memReplicas()
+// checkDropKeyShared: drop-key removes the key from the shared store, so the
+// other replica stops serving it at its next poll and a restarted agent does
+// not load it again; a later install is served by both.
+func checkDropKeyShared(t *testing.T, ra, rb replica) {
+	t.Helper()
+	ctx := context.Background()
 	cold := newColdKey(t)
 	sealer := testSealer(t)
 	a := sharedKeyAgent(t, cold, ra, sealer)
@@ -520,14 +537,34 @@ func TestDropKeyIsLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	syncKeys(t, "B", b)
+	signAndVerify(t, "B before drop", b, sharedSpec(t, cold, vkey, opcert, 7, 51))
+	p := sole(t, a)
+
 	if err := a.DropKey("active"); err != nil {
 		t.Fatal(err)
+	}
+	if _, ok, err := ra.keys.Installed(ctx, p.keyPool, p.keyNetwork); err != nil || ok {
+		t.Fatalf("installed record after drop-key active: ok=%v err=%v", ok, err)
 	}
 	syncKeys(t, "A", a)
 	if a.Info().HasActiveKey {
 		t.Fatal("a sync reloaded the key A dropped")
 	}
-	signAndVerify(t, "B", b, sharedSpec(t, cold, vkey, opcert, 7, 52))
+	syncKeys(t, "B", b)
+	if b.Info().HasActiveKey {
+		t.Fatal("B still holds the key dropped from the shared store")
+	}
+	spec := sharedSpec(t, cold, vkey, opcert, 7, 52)
+	if _, err := b.SignHeader(5, spec.encode(t)); !errors.Is(err, ErrNoActiveKey) {
+		t.Fatalf("B SignHeader after drop: want ErrNoActiveKey, got %v", err)
+	}
+	a.Close()
+	again := sharedKeyAgent(t, cold, ra, sealer)
+	syncKeys(t, "restarted agent", again)
+	if again.Info().HasActiveKey {
+		t.Fatal("a restarted agent loaded the dropped key")
+	}
+
 	vkey2, err := b.GenStagedKey()
 	if err != nil {
 		t.Fatal(err)
@@ -536,8 +573,58 @@ func TestDropKeyIsLocal(t *testing.T) {
 	if _, err := b.InstallKey(opcert2); err != nil {
 		t.Fatal(err)
 	}
-	syncKeys(t, "A", a)
-	signAndVerify(t, "A", a, sharedSpec(t, cold, vkey2, opcert2, 8, 53))
+	syncKeys(t, "restarted agent", again)
+	signAndVerify(t, "restarted agent", again, sharedSpec(t, cold, vkey2, opcert2, 8, 53))
+	signAndVerify(t, "B", b, sharedSpec(t, cold, vkey2, opcert2, 8, 54))
+
+	// A staged key dropped from one replica cannot be installed from another.
+	vkey3, err := b.GenStagedKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.DropKey("staged"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := rb.keys.Staged(ctx, p.keyPool, p.keyNetwork); err != nil || ok {
+		t.Fatalf("staged record after drop-key staged: ok=%v err=%v", ok, err)
+	}
+	if _, err := b.InstallKey(makeOpCert(t, vkey3, 9, 3, cold)); !errors.Is(err, ErrNoStagedKey) {
+		t.Fatalf("install of a dropped staged key: want ErrNoStagedKey, got %v", err)
+	}
+	if !b.Info().HasActiveKey {
+		t.Fatal("dropping the staged key dropped the active key")
+	}
+
+	// "all" removes both records.
+	vkey4, err := b.GenStagedKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.DropKey("all"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := rb.keys.Staged(ctx, p.keyPool, p.keyNetwork); ok {
+		t.Fatalf("staged record %x left by drop-key all", vkey4)
+	}
+	if _, ok, _ := rb.keys.Installed(ctx, p.keyPool, p.keyNetwork); ok {
+		t.Fatal("installed record left by drop-key all")
+	}
+	syncKeys(t, "restarted agent", again)
+	if again.Info().HasActiveKey {
+		t.Fatal("the other replica still holds the key dropped with all")
+	}
+}
+
+func TestDropKeySharedMem(t *testing.T) {
+	t.Parallel()
+	ra, rb := memReplicas()
+	checkDropKeyShared(t, ra, rb)
+}
+
+func TestPostgresDropKeyShared(t *testing.T) {
+	t.Parallel()
+	ra, rb := pgReplicas(t)
+	checkDropKeyShared(t, ra, rb)
 }
 
 // TestLoadRefusesUncertifiedRecord: a record marked installed whose opcert

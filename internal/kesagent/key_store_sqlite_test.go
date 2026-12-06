@@ -69,6 +69,12 @@ func TestSqliteKeyWrongIdentityRefuses(t *testing.T) {
 	checkWrongIdentity(t, ra, rb)
 }
 
+func TestSqliteKeyDropShared(t *testing.T) {
+	t.Parallel()
+	ra, rb := sqliteReplicas(t)
+	checkDropKeyShared(t, ra, rb)
+}
+
 func TestSqliteKeyRestartReloads(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "kes-agent.db")

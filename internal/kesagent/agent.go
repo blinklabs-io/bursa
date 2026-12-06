@@ -204,8 +204,7 @@ type profile struct {
 	keyNetwork string
 	// seenGen/seenOpCert identify the installed record this replica last
 	// installed or loaded; a record that differs is loaded on the next sync.
-	// A local drop-key leaves them set, so the dropped key is not reloaded
-	// until a new one is installed (or the agent restarts).
+	// They are cleared when the installed record is dropped from the store.
 	seenGen    uint64
 	seenOpCert []byte
 	seenSet    bool
@@ -618,26 +617,32 @@ func (p *profile) activateLocked(
 }
 
 // DropKey wipes the active and/or staged key. target is "active", "staged", or
-// "all" (default "all").
-func (p *profile) DropKey(target string) error {
+// "all" (default "all"). With a shared key store the matching records are
+// deleted from it too, so other replicas stop serving the key at their next
+// sync and a restart does not load it again. ctx bounds that store call; if it
+// fails the local key is already wiped and the error is returned.
+func (p *profile) DropKey(ctx context.Context, target string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	var active, staged bool
 	switch target {
 	case "active":
-		p.active.close()
-		p.setActiveLocked(nil)
-		p.guardedSet = false
+		active = true
 	case "staged":
-		p.staged.close()
-		p.staged = nil
+		staged = true
 	case "", "all":
-		p.active.close()
-		p.setActiveLocked(nil)
-		p.staged.close()
-		p.staged = nil
-		p.guardedSet = false
+		active, staged = true, true
 	default:
 		return fmt.Errorf("kesagent: unknown drop target %q", target)
+	}
+	if active {
+		p.active.close()
+		p.setActiveLocked(nil)
+		p.guardedSet = false
+	}
+	if staged {
+		p.staged.close()
+		p.staged = nil
 	}
 	// Dropping only the staged key leaves the active key (and its exhaustion
 	// state) untouched; derive the gauge from whatever remains active rather
@@ -648,6 +653,21 @@ func (p *profile) DropKey(target string) error {
 		p.metrics.setExhausted(false)
 	}
 	p.logger.Info("dropped KES key", "target", target)
+	if p.keys == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, keyStoreTimeout)
+	defer cancel()
+	if err := p.keys.Drop(ctx, p.keyPool, p.keyNetwork, active, staged); err != nil {
+		return fmt.Errorf(
+			"kesagent: dropped the key locally but not from the shared key store: %w",
+			err,
+		)
+	}
+	if active {
+		// The store holds no installed record now; a later install is new.
+		p.seenSet = false
+	}
 	return nil
 }
 

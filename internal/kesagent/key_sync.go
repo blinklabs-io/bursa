@@ -204,6 +204,15 @@ func (p *profile) syncInstalledKey(ctx context.Context) error {
 		p.noteKeyErrorLocked("read the installed KES key", err)
 		return err
 	}
+	if !ok && p.seenSet {
+		// The record this replica installed or loaded is gone: another
+		// replica dropped the key, so stop serving it.
+		p.active.close()
+		p.setActiveLocked(nil)
+		p.guardedSet = false
+		p.seenSet = false
+		p.logger.Info("dropped KES key removed from the shared key store")
+	}
 	if !ok || (p.seenSet && rec.Generation == p.seenGen &&
 		bytes.Equal(rec.OpCert, p.seenOpCert)) {
 		p.setLoadErrLocked(nil)
