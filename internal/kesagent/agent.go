@@ -204,7 +204,7 @@ type profile struct {
 	keyNetwork string
 	// seenGen/seenOpCert identify the installed record this replica last
 	// installed or loaded; a record that differs is loaded on the next sync.
-	// They are cleared when the installed record is dropped from the store.
+	// seenSet is cleared when the installed record is dropped from the store.
 	seenGen    uint64
 	seenOpCert []byte
 	seenSet    bool
@@ -213,6 +213,9 @@ type profile struct {
 	// failure from being logged on every poll.
 	loadErr    error
 	lastKeyErr string
+	// lastStagedErr keeps a failed staged-record read from being logged on
+	// every poll.
+	lastStagedErr string
 	// loadErrPub mirrors loadErr for Ready, which reads it without p.mu.
 	loadErrPub atomic.Pointer[error]
 }

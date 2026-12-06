@@ -15,6 +15,7 @@
 package kesagent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync/atomic"
@@ -229,6 +230,95 @@ func TestDropKeyWipesQueuedPushes(t *testing.T) {
 		}
 		if len(ch) != 0 {
 			t.Fatal("B still has a push of the dropped key queued")
+		}
+	})
+}
+
+// TestSyncReconcilesStagedKey: a sync keeps this replica's staged key only
+// while the shared store still holds it as the staged record, so info never
+// reports a staged vkey the store no longer has.
+func TestSyncReconcilesStagedKey(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) (*Agent, *Agent, coldKeyPair) {
+		t.Helper()
+		ra, rb := memReplicas()
+		cold := newColdKey(t)
+		sealer := testSealer(t)
+		return sharedKeyAgent(t, cold, ra, sealer),
+			sharedKeyAgent(t, cold, rb, sealer), cold
+	}
+	t.Run("still stored", func(t *testing.T) {
+		t.Parallel()
+		a, _, _ := setup(t)
+		vkey, err := a.GenStagedKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		syncKeys(t, "A", a)
+		if got := a.Info().StagedKESVKey; !bytes.Equal(got, vkey) {
+			t.Fatalf("staged vkey after sync = %x, want %x", got, vkey)
+		}
+	})
+	t.Run("staged dropped elsewhere", func(t *testing.T) {
+		t.Parallel()
+		a, b, _ := setup(t)
+		if _, err := a.GenStagedKey(); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.DropKey("staged"); err != nil {
+			t.Fatal(err)
+		}
+		syncKeys(t, "A", a)
+		if got := a.Info().StagedKESVKey; got != nil {
+			t.Fatalf("A reports staged vkey %x the store no longer holds", got)
+		}
+	})
+	t.Run("all dropped elsewhere", func(t *testing.T) {
+		t.Parallel()
+		a, b, cold := setup(t)
+		vkey, err := a.GenStagedKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.InstallKey(makeOpCert(t, vkey, 7, 3, cold)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.GenStagedKey(); err != nil {
+			t.Fatal(err)
+		}
+		syncKeys(t, "B", b)
+		if err := b.DropKey("all"); err != nil {
+			t.Fatal(err)
+		}
+		syncKeys(t, "A", a)
+		info := a.Info()
+		if info.HasActiveKey {
+			t.Fatal("A still holds the active key dropped from the store")
+		}
+		if info.StagedKESVKey != nil {
+			t.Fatalf(
+				"A reports staged vkey %x the store no longer holds",
+				info.StagedKESVKey,
+			)
+		}
+	})
+	t.Run("restaged elsewhere", func(t *testing.T) {
+		t.Parallel()
+		a, b, _ := setup(t)
+		if _, err := a.GenStagedKey(); err != nil {
+			t.Fatal(err)
+		}
+		newer, err := b.GenStagedKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		syncKeys(t, "A", a)
+		syncKeys(t, "B", b)
+		if got := a.Info().StagedKESVKey; got != nil {
+			t.Fatalf("A reports staged vkey %x the store replaced", got)
+		}
+		if got := b.Info().StagedKESVKey; !bytes.Equal(got, newer) {
+			t.Fatalf("B staged vkey after sync = %x, want %x", got, newer)
 		}
 	})
 }
