@@ -211,6 +211,8 @@ func (p *profile) syncInstalledKey(ctx context.Context) error {
 		p.setActiveLocked(nil)
 		p.guardedSet = false
 		p.seenSet = false
+		// No key at all, so not an exhausted one either.
+		p.metrics.setExhausted(false)
 		p.logger.Info("dropped KES key removed from the shared key store")
 	}
 	if !ok || (p.seenSet && rec.Generation == p.seenGen &&
