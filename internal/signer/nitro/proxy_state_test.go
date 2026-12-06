@@ -43,6 +43,7 @@ func (e *stateEnclave) Challenge(context.Context) (ChallengeResponse, error) {
 func (e *stateEnclave) Inventory(
 	context.Context,
 	[]byte,
+	string,
 ) (backend.AttestedInventory, error) {
 	return backend.AttestedInventory{}, errors.New("unused")
 }

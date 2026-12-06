@@ -340,6 +340,7 @@ func TestRPCRejectsUnauthorizedCallsBeforeStateMutation(t *testing.T) {
 	_, err = authorized.Inventory(
 		ctx,
 		bytes.Repeat([]byte{1}, requestNonceSize),
+		"",
 	)
 	require.ErrorContains(t, err, ErrNotLoaded.Error())
 
@@ -348,6 +349,7 @@ func TestRPCRejectsUnauthorizedCallsBeforeStateMutation(t *testing.T) {
 	_, err = unauthorized.Inventory(
 		ctx,
 		bytes.Repeat([]byte{2}, requestNonceSize),
+		"",
 	)
 	requireRPCDenied(t, "inventory", err)
 
@@ -358,6 +360,7 @@ func TestRPCRejectsUnauthorizedCallsBeforeStateMutation(t *testing.T) {
 	_, err = authorized.Inventory(
 		ctx,
 		bytes.Repeat([]byte{3}, requestNonceSize),
+		"",
 	)
 	require.NoError(t, err, "unauthorized provision changed loaded state")
 
@@ -366,6 +369,7 @@ func TestRPCRejectsUnauthorizedCallsBeforeStateMutation(t *testing.T) {
 	_, err = authorized.Inventory(
 		ctx,
 		bytes.Repeat([]byte{4}, requestNonceSize),
+		"",
 	)
 	require.NoError(t, err, "unauthorized reload changed loaded state")
 

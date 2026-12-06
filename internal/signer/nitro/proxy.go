@@ -24,7 +24,7 @@ import (
 const maxProxyBody = 1 << 20
 
 type enclaveAPI interface {
-	Inventory(context.Context, []byte) (backend.AttestedInventory, error)
+	Inventory(context.Context, []byte, string) (backend.AttestedInventory, error)
 	Challenge(context.Context) (ChallengeResponse, error)
 	Sign(
 		context.Context,
@@ -151,6 +151,20 @@ func (p *ProxyHandler) signAndPersist(
 	if err != nil {
 		return backend.AttestedResponse{}, err
 	}
+	if response.Error != "" {
+		// A refusal changed no enclave state, so there is nothing to save.
+		// It reaches the signer, which maps the counter rules' texts to a
+		// counter conflict.
+		if len(response.Signature) != 0 ||
+			len(response.BindingSignature) != 0 ||
+			response.IssueCounter != nil ||
+			len(response.SealedState) != 0 {
+			return backend.AttestedResponse{}, errors.New(
+				"enclave refusal carries a signature or state",
+			)
+		}
+		return response.AttestedResponse, nil
+	}
 	if len(response.SealedState) == 0 {
 		return backend.AttestedResponse{}, errors.New(
 			"enclave returned no sealed counter state",
@@ -174,7 +188,8 @@ func (p *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/v1/inventory":
 		var request struct {
-			Nonce []byte `json:"nonce"`
+			Nonce   []byte `json:"nonce"`
+			Profile string `json:"profile,omitempty"`
 		}
 		if err := decodeRequest(w, r, &request); err != nil {
 			http.Error(w, "invalid inventory request", http.StatusBadRequest)
@@ -191,7 +206,7 @@ func (p *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			)
 			return
 		}
-		response, err := p.enclave.Inventory(r.Context(), request.Nonce)
+		response, err := p.enclave.Inventory(r.Context(), request.Nonce, request.Profile)
 		if err != nil {
 			http.Error(
 				w,
