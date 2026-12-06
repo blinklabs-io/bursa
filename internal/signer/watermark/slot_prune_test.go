@@ -19,6 +19,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
@@ -140,4 +141,92 @@ func TestPostgresPruneSlotRecords(t *testing.T) {
 	t.Parallel()
 	wm := newTestPG(t, testPGDSN(t))
 	runPruneSlotRecords(t, wm, randKey(t), randKey(t))
+}
+
+// The prune runs on the signing path against a table that also holds the
+// signer's payload records, so it must seek the key's prefix through an
+// index instead of scanning every row.
+func TestSqlitePruneSlotRecordsSeeksIndex(t *testing.T) {
+	t.Parallel()
+	wm, err := NewSqliteWatermark(filepath.Join(t.TempDir(), "wm.db"))
+	if err != nil {
+		t.Fatalf("NewSqliteWatermark: %v", err)
+	}
+	defer wm.Close()
+	rows, err := wm.db.Query(
+		"EXPLAIN QUERY PLAN "+sqlitePruneSlotRecordsSQL,
+		slotPruneArgs(backend.KeyHash{0x51}, "kes-agent:net-a:slot:", 40)...,
+	)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatalf("scan plan: %v", err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("plan rows: %v", err)
+	}
+	got := strings.Join(plan, "; ")
+	if !strings.Contains(got, "SEARCH watermark USING") {
+		t.Fatalf("prune plan does not seek an index: %s", got)
+	}
+}
+
+func TestPostgresPruneSlotRecordsSeeksIndex(t *testing.T) {
+	t.Parallel()
+	wm := newTestPG(t, testPGDSN(t))
+	ctx := context.Background()
+	tx, err := wm.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// A small table is cheaper to scan, so forbid that and see whether the
+	// planner has an index to use at all.
+	if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+		t.Fatalf("disable seqscan: %v", err)
+	}
+	rows, err := tx.Query(ctx,
+		"EXPLAIN "+pgPruneSlotRecordsSQL,
+		slotPruneArgs(randKey(t), "kes-agent:net-a:slot:", 40)...,
+	)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	var plan []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatalf("scan plan: %v", err)
+		}
+		plan = append(plan, line)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("plan rows: %v", err)
+	}
+	got := strings.Join(plan, "; ")
+	if strings.Contains(got, "Seq Scan") || !strings.Contains(got, "Index Cond") {
+		t.Fatalf("prune plan does not seek an index: %s", got)
+	}
+}
+
+func TestPrefixEnd(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ in, want string }{
+		{"ab|slot:", "ab|slot;"},
+		{"a|\x7f", "a}"},
+		{"a|é", "a}"},
+	} {
+		if got := prefixEnd(tc.in); got != tc.want {
+			t.Errorf("prefixEnd(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
 }
