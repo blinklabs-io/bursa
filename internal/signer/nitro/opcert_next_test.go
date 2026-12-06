@@ -815,6 +815,56 @@ func TestRPCCarriesOpCertNextAndProfiles(t *testing.T) {
 	require.Empty(t, refused.SealedState)
 }
 
+func TestReloadAcceptsLegacyStateAtMaxCounter(t *testing.T) {
+	t.Parallel()
+	evidence := testEvidence(t, 6)
+	first, _, _ := newTestService(t, evidence)
+	env := provisionTestKey(t, first)
+	pub := env.PublicKey
+	sealKey := testSealKey(t)
+	// the previous enclave signed an explicit counter of math.MaxUint64 and
+	// sealed it in a version 1 or 2 record
+	last := opcertPayload(0x11, math.MaxUint64, 100)
+	states := map[string][]byte{
+		"v1": sealV1State(t, sealKey, pub, env.KMSKeyID, math.MaxUint64),
+		"v2": sealRawState(
+			t, sealKey, pub, env.KMSKeyID,
+			"bursa-nitro-counter/2", math.MaxUint64, hashPayload(last),
+		),
+	}
+	for name, state := range states {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// a fresh service, and one already holding a lower counter
+			fresh, _, _ := newTestService(t, evidence)
+			held, _, _ := newTestService(t, evidence)
+			require.NoError(t, reloadWithState(held, env, nil))
+			_, err := signCounter(held, pub, 5, 1)
+			require.NoError(t, err)
+			for _, service := range []*Service{fresh, held} {
+				require.NoError(t, reloadWithState(service, env, state))
+				// nothing is issued after it, so no number wraps to zero
+				for i, counter := range []uint64{
+					0, 6, math.MaxUint64 - 1, math.MaxUint64,
+				} {
+					_, err := signCounter(service, pub, counter, byte(10+i))
+					require.ErrorContains(t, err, "no successor")
+				}
+				_, err := signPayload(service, pub, last, 20)
+				require.ErrorContains(t, err, "no successor")
+				for i, chain := range []uint64{
+					0, math.MaxUint64 - 2, math.MaxUint64,
+				} {
+					requireRefused(
+						t, service, pub, "", chain, 200, byte(30+i),
+						opcertrule.ErrOutOfRange.Error(),
+					)
+				}
+			}
+		})
+	}
+}
+
 func TestIdenticalResignKeepsMergedKESPeriod(t *testing.T) {
 	t.Parallel()
 	evidence := testEvidence(t, 6)

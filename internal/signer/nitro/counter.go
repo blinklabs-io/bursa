@@ -264,16 +264,19 @@ func openCounterState(
 		)
 	}
 	// A record from before profiles is the unprofiled scope. Every number up
-	// to LastIssued was issued, so the next is the one after it.
-	if state.LastIssued == math.MaxUint64 {
-		return counterRecord{}, fmt.Errorf(
-			"%w: issue counter has no successor",
-			ErrCounterState,
+	// to LastIssued was issued, so the next is the one after it. An earlier
+	// enclave could issue math.MaxUint64, which has no successor: that scope
+	// keeps it as the last issue number, and Sign refuses every request
+	// after it.
+	scope := scopeState{rule: opcertrule.State{
+		NextIssueNumber: math.MaxUint64,
+		LastIssued:      math.MaxUint64,
+	}}
+	if state.LastIssued != math.MaxUint64 {
+		scope.rule = opcertrule.Record(
+			opcertrule.State{}, state.LastIssued, 0,
 		)
 	}
-	scope := scopeState{rule: opcertrule.Record(
-		opcertrule.State{}, state.LastIssued, 0,
-	)}
 	switch version {
 	case counterStateVersionV2:
 		if len(state.PayloadHash) != payloadHashSize {

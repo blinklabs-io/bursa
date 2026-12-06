@@ -535,7 +535,10 @@ func (s *Service) Sign(
 		binary.BigEndian.PutUint64(signable[32:40], issue)
 		next, issued = state, &issue
 	} else {
-		if chainOrIssue == math.MaxUint64 {
+		// math.MaxUint64 has no successor, and a scope that issued it can
+		// issue nothing more
+		if chainOrIssue == math.MaxUint64 ||
+			cur.rule.LastIssued == math.MaxUint64 {
 			return nil, fmt.Errorf(
 				"%w: opcert issue counter has no successor",
 				ErrProtocol,
