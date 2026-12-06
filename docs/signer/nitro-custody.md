@@ -173,8 +173,8 @@ operational-certificate payloads and maintains its nonce and issue counter
 guards while the key remains loaded, and seals the counter state (see
 below).
 
-The enclave accepts only the `pool` role and `opcert` purpose, without a
-workload profile. It signs the canonical 48-byte `OCertSignable` value:
+The enclave accepts only the `pool` role and the `opcert` and `opcert-next`
+purposes. It signs the canonical 48-byte `OCertSignable` value:
 
 ```text
 KES verification key (32 bytes) || issue counter (uint64 big endian) ||
@@ -187,6 +187,30 @@ replay, a counter below the stored one, an equal counter with a different
 payload, a wrong key hash or role, malformed payloads, and unsupported
 protocol versions. The signer verifies the returned Ed25519
 signature before constructing the operational certificate.
+
+For `opcert-next` the payload carries the counter on chain, and the enclave
+chooses the issue number with the armory device's rules
+(`internal/signer/opcertrule`), as the Confidential Space workload does. It
+issues the chain counter plus one and returns it as `issue_counter`, signing
+the payload with that number in place. It refuses a chain counter below the
+highest one reported, above the last number it issued, or with no successor,
+and it refuses a KES period below the one recorded for the last number, while
+it signs the last number again at an equal or higher period. A refusal
+carries the rule's text in the response, consumes no nonce and changes no
+state; the signer maps the three counter texts to a counter conflict. The
+enclave seals the floor, the last number and its KES period with each
+signature. An explicit `opcert` request records its number and period too, so
+a later `opcert-next` is checked against it, and an explicit counter with no
+successor (the maximum uint64) is refused.
+
+Started with `--profile NAME` (repeatable, at most 8, names of 1 to 32 letters,
+digits and `._@-`), the enclave serves exactly those profiles under its one
+key, each with its own counter state, and refuses a request or an inventory
+that names none or another. A profiled response carries a binding signature
+over the request (`backend.AttestedResponseBinding`) and a profiled inventory
+attests the profile-bound digest, so the proxy cannot move a request to another
+profile. The profile list is a start option of the measured image. All
+profiles' state is in the one sealed record.
 
 The enclave seals the highest issued counter, with the SHA-256 of the exact
 48-byte payload signed at it, with every signature it returns. A request at
@@ -229,10 +253,16 @@ response to its caller was lost. A commit error whose outcome is unknown, such
 as a connection lost before the store confirmed, may have recorded the number,
 and the retry is then refused the same way.
 
-The sealed state is versioned. A state of the previous version holds no
-payload hash; it still loads and allows no re-sign at its counter, so an equal
-counter is refused until a higher one is signed. A tampered or malformed
-state, a hash of the wrong length, or an unknown version refuses the reload.
+The sealed state is versioned. The current version holds one scope per profile
+(the unprofiled scope is named by the empty string). A state of version 2
+holds a counter and its payload hash, and one of version 1 holds a counter
+only; both still load as the unprofiled scope, and a version 1 state allows no
+re-sign at its counter, so an equal counter is refused until a higher one is
+signed. An enclave started with profiles refuses an older state, and any state
+that holds a profile it does not serve, because loading it would drop that
+counter at the next seal: write the envelope-only value back to the secret to
+start the profiles with empty state. A tampered or malformed state, a hash of
+the wrong length, or an unknown version refuses the reload.
 An enclave image that predates the current version refuses a current state,
 so returning to it after a signature needs the secret version written before
 the upgrade.
@@ -258,17 +288,9 @@ operational-certificate issue counter, including across replicas.
 is `file` or `postgres`. A `file` path must open a file-backed SQLite
 database; an in-memory one such as `:memory:` is refused.
 
-Two signer features are refused by design:
-
-- `chain_counter` requests. The signer sends these as `opcert-next`, which
-  accepts the same chain counter again so a KES rotation can reuse an issue
-  number. The enclave's counter only increases, so it never signs a second
-  certificate at an issue number it has already used (it repeats only the
-  identical payload, which yields the same signature). Send `issue_counter`
-  instead.
-- A backend `profile`. Nitro supports only the legacy unprofiled inventory
-  binding, so leave `profile` unset on a `nitro` backend; with it set, the
-  inventory request is refused and the backend does not load.
+`chain_counter` requests are sent as `opcert-next` and a backend `profile` is
+served, as described above. The proxy forwards the inventory profile and the
+enclave refuses a profile it does not serve.
 
 ## Reproducible EIF and PCR rotation
 

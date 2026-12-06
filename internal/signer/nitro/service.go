@@ -17,12 +17,15 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
+	"github.com/blinklabs-io/bursa/internal/signer/opcertrule"
 )
 
 const (
@@ -50,12 +53,11 @@ type Service struct {
 	challengeNextExpiry time.Time
 	now                 func() time.Time
 	seen                map[[requestNonceSize]byte]struct{}
-	counter             uint64
-	hasCounter          bool
-	// payloadHash is the SHA-256 of the payload signed at counter. It is nil
-	// when the counter came from a state that holds none, which allows no
-	// re-sign at that counter.
-	payloadHash []byte
+	// served is the set of profiles this enclave signs for: just "" when it
+	// has none configured, otherwise exactly its profiles.
+	served map[string]struct{}
+	// scopes holds the counter state of each served profile that has signed.
+	scopes map[string]scopeState
 	// sealKey seals the counter state. It is derived from the KMS data key,
 	// which never leaves Provision and Reload, and it is cleared when the
 	// loaded key changes.
@@ -64,11 +66,15 @@ type Service struct {
 
 // NewService constructs an enclave service from the NSM recipient, an
 // enclave-side KMS client factory, and measured provisioning and signer
-// authorities.
+// authorities. profiles names the workload profiles the enclave signs for,
+// each with its own counter state under the one pool key; with none, the
+// enclave serves unprofiled requests only, and with some, it serves only
+// requests that name one of them.
 func NewService(
 	recipient Recipient,
 	kms KMSFactory,
 	provisionAuthority, signerAuthority ed25519.PublicKey,
+	profiles ...string,
 ) (*Service, error) {
 	if recipient == nil || kms == nil ||
 		len(provisionAuthority) != ed25519.PublicKeySize ||
@@ -84,14 +90,41 @@ func NewService(
 			"provisioning and signer authorities must differ",
 		)
 	}
+	served, err := servedProfiles(profiles)
+	if err != nil {
+		return nil, err
+	}
 	return &Service{
 		recipient: recipient, kms: kms,
+		served: served, scopes: make(map[string]scopeState),
 		provisionAuthority: bytes.Clone(provisionAuthority),
 		signerAuthority:    bytes.Clone(signerAuthority),
 		challenges:         make(map[[requestNonceSize]byte]time.Time),
 		now:                time.Now,
 		seen:               make(map[[requestNonceSize]byte]struct{}),
 	}, nil
+}
+
+// servedProfiles validates the configured profiles. No profile means the
+// unprofiled scope alone.
+func servedProfiles(profiles []string) (map[string]struct{}, error) {
+	if len(profiles) == 0 {
+		return map[string]struct{}{"": {}}, nil
+	}
+	if len(profiles) > maxProfiles {
+		return nil, fmt.Errorf("at most %d profiles may be served", maxProfiles)
+	}
+	served := make(map[string]struct{}, len(profiles))
+	for _, name := range profiles {
+		if err := validateProfileName(name); err != nil {
+			return nil, err
+		}
+		if _, dup := served[name]; dup {
+			return nil, fmt.Errorf("duplicate profile %q", name)
+		}
+		served[name] = struct{}{}
+	}
+	return served, nil
 }
 
 func validateKMSRequest(region, keyID string, credentials Credentials) error {
@@ -221,13 +254,15 @@ func (s *Service) Provision(
 }
 
 // Reload recovers a wrapped key through recipient-attested KMS and restores
-// the highest issued counter from the sealed state the host stored with the
-// last released signature. A tampered state, or one sealed for another pool
-// key or KMS key, refuses the reload. An absent state starts with no known
-// counter, which is no weaker than the host restoring an older secret
-// version. An already loaded service accepts only the same public key,
-// preserving its replay state, and never lowers its counter to a stored one;
-// the payload hash of the winning counter is kept with it.
+// the counter state of each profile from the sealed state the host stored with
+// the last released signature. A tampered state, one sealed for another pool
+// key or KMS key, or one that holds a profile this enclave does not serve
+// (including the unprofiled scope of an older state, when it serves profiles)
+// refuses the reload. An absent state starts with no known counter, which is no
+// weaker than the host restoring an older secret version. An already loaded
+// service accepts only the same public key, preserving its replay state, and
+// never lowers a counter, a floor or a recorded KES period to a stored one; the
+// payload hash of the winning counter is kept with it.
 func (s *Service) Reload(
 	ctx context.Context,
 	req *ReloadRequest,
@@ -319,6 +354,16 @@ func (s *Service) Reload(
 			clear(key)
 			return nil, err
 		}
+		for name := range record.scopes {
+			if _, ok := s.served[name]; !ok {
+				clear(key)
+				return nil, fmt.Errorf(
+					"%w: state holds profile %q, which this enclave does not serve",
+					ErrCounterState,
+					name,
+				)
+			}
+		}
 		restored = &record
 	}
 	s.install(key, pub, req.Envelope, sealKey, restored)
@@ -327,7 +372,8 @@ func (s *Service) Reload(
 }
 
 // Inventory returns the active public key and NSM evidence bound to the
-// caller's fresh nonce and exact inventory.
+// caller's fresh nonce, selected profile and exact inventory. The profile
+// must be one the enclave serves, "" when it serves none.
 func (s *Service) Inventory(
 	_ context.Context,
 	req *InventoryRequest,
@@ -335,6 +381,12 @@ func (s *Service) Inventory(
 	if req == nil || req.Version != Protocol ||
 		len(req.Nonce) != requestNonceSize {
 		return nil, fmt.Errorf("%w: invalid inventory request", ErrProtocol)
+	}
+	if _, ok := s.served[req.Profile]; !ok {
+		return nil, fmt.Errorf(
+			"%w: profile is not served by this enclave",
+			ErrProtocol,
+		)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -344,7 +396,7 @@ func (s *Service) Inventory(
 	keys := []backend.AttestedKeyInfo{
 		{Role: backend.KeyTypePool, PublicKey: bytes.Clone(s.pub)},
 	}
-	binding := backend.InventoryBinding(req.Nonce, keys)
+	binding := backend.InventoryBindingForProfile(req.Nonce, req.Profile, keys)
 	evidence, err := s.recipient.Attest(binding)
 	if err != nil {
 		return nil, fmt.Errorf("inventory attestation: %w", err)
@@ -396,27 +448,39 @@ func (s *Service) Challenge(
 	}, nil
 }
 
-// Sign accepts only canonical pool-cold operational-certificate signables with
-// an explicit issue counter. The counter must rise, except that a payload
-// identical to the one last signed at the stored counter is signed again. It
-// refuses opcert-next, which would let the host re-issue an existing number
-// for a new KES key, and profiled requests, whose binding signature this
-// enclave does not produce.
+// Sign accepts canonical pool-cold operational-certificate signables: opcert
+// with an explicit issue counter, and opcert-next, where the enclave chooses
+// the issue number from the chain counter with the armory device's rules
+// (internal/signer/opcertrule) and its sealed state. A request names one of the
+// enclave's served profiles, each with its own state, and a profiled request
+// is answered with a binding signature (backend.AttestedResponseBinding) so an
+// untrusted proxy cannot move it to another profile.
+//
+// An explicit counter must rise, except that a payload identical to the one
+// last signed at the stored counter is signed again. An opcert-next request
+// may reissue the last number at a KES period no lower than the recorded one.
+// A refused opcert-next request returns the rule's error text in the response,
+// consumes no nonce and changes no state.
 func (s *Service) Sign(
 	_ context.Context,
 	req *backend.AttestedRequest,
 ) (*SignResponse, error) {
 	if req == nil || req.Version != backend.AttestedProtocol ||
-		req.Purpose != backend.PurposeOpCert ||
-		req.Profile != "" || req.Era != nil ||
+		(req.Purpose != backend.PurposeOpCert &&
+			req.Purpose != backend.PurposeOpCertNext) ||
+		req.Era != nil ||
 		req.Role != backend.KeyTypePool ||
 		len(req.Payload) != 48 ||
 		len(req.Nonce) != requestNonceSize {
 		return nil, fmt.Errorf("%w: invalid opcert request", ErrProtocol)
 	}
+	if _, ok := s.served[req.Profile]; !ok {
+		return nil, fmt.Errorf("%w: invalid opcert request", ErrProtocol)
+	}
 	var nonce [requestNonceSize]byte
 	copy(nonce[:], req.Nonce)
-	issueCounter := binary.BigEndian.Uint64(req.Payload[32:40])
+	chainOrIssue := binary.BigEndian.Uint64(req.Payload[32:40])
+	period := binary.BigEndian.Uint64(req.Payload[40:48])
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -454,47 +518,103 @@ func (s *Service) Sign(
 	if len(s.seen) >= maxSeenNonces {
 		return nil, fmt.Errorf("%w: replay cache is full", ErrProtocol)
 	}
-	payloadHash := hashPayload(req.Payload)
-	if s.hasCounter && issueCounter <= s.counter {
-		// A request whose payload is identical to the one signed at the
-		// stored counter is signed again. Ed25519 is deterministic, so the
-		// signature is the one already issued and nothing new exists. It
-		// recovers a response that was lost after the state was saved.
-		if issueCounter < s.counter || s.payloadHash == nil {
+	cur, hasScope := s.scopes[req.Profile]
+	signable := req.Payload
+	var next opcertrule.State
+	var issued *uint64
+	if req.Purpose == backend.PurposeOpCertNext {
+		state, issue, err := opcertrule.Apply(cur.rule, chainOrIssue, period)
+		if err != nil {
+			return &SignResponse{AttestedResponse: backend.AttestedResponse{
+				Version: backend.AttestedProtocol,
+				Nonce:   bytes.Clone(req.Nonce),
+				Error:   opCertNextRefusal(err),
+			}}, nil
+		}
+		signable = bytes.Clone(req.Payload)
+		binary.BigEndian.PutUint64(signable[32:40], issue)
+		next, issued = state, &issue
+	} else {
+		if chainOrIssue == math.MaxUint64 {
 			return nil, fmt.Errorf(
-				"%w: opcert issue counter is not increasing",
+				"%w: opcert issue counter has no successor",
 				ErrProtocol,
 			)
 		}
-		if subtle.ConstantTimeCompare(s.payloadHash, payloadHash) != 1 {
-			return nil, fmt.Errorf(
-				"%w: opcert issue counter already signed for a different payload",
-				ErrProtocol,
-			)
+		if hasScope && chainOrIssue < cur.rule.NextIssueNumber {
+			// A request whose payload is identical to the one signed at the
+			// stored counter is signed again. Ed25519 is deterministic, so
+			// the signature is the one already issued and nothing new
+			// exists. It recovers a response that was lost after the state
+			// was saved.
+			if chainOrIssue+1 != cur.rule.NextIssueNumber ||
+				cur.payloadHash == nil {
+				return nil, fmt.Errorf(
+					"%w: opcert issue counter is not increasing",
+					ErrProtocol,
+				)
+			}
+			if subtle.ConstantTimeCompare(
+				cur.payloadHash,
+				hashPayload(req.Payload),
+			) != 1 {
+				return nil, fmt.Errorf(
+					"%w: opcert issue counter already signed for a different payload",
+					ErrProtocol,
+				)
+			}
 		}
+		next = opcertrule.Record(cur.rule, chainOrIssue, period)
 	}
-	// Seal before consuming the nonce or advancing the counter, so a sealing
+	// Seal before consuming the nonce or changing the state, so a sealing
 	// failure releases nothing and changes nothing.
+	scopes := maps.Clone(s.scopes)
+	scopes[req.Profile] = scopeState{
+		rule:        next,
+		payloadHash: hashPayload(signable),
+	}
 	sealed, err := sealCounterState(
 		s.sealKey,
 		s.pub,
 		s.envelope.KMSKeyID,
-		issueCounter,
-		payloadHash,
+		scopes,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("seal counter state: %w", err)
 	}
 	s.seen[nonce] = struct{}{}
-	s.counter = issueCounter
-	s.hasCounter = true
-	s.payloadHash = payloadHash
-	sig := ed25519.Sign(s.key, req.Payload)
-	return &SignResponse{AttestedResponse: backend.AttestedResponse{
-		Version:   backend.AttestedProtocol,
-		Nonce:     bytes.Clone(req.Nonce),
-		Signature: sig,
-	}, SealedState: sealed}, nil
+	s.scopes = scopes
+	sig := ed25519.Sign(s.key, signable)
+	resp := &SignResponse{AttestedResponse: backend.AttestedResponse{
+		Version:      backend.AttestedProtocol,
+		Nonce:        bytes.Clone(req.Nonce),
+		Signature:    sig,
+		IssueCounter: issued,
+	}, SealedState: sealed}
+	if req.Profile != "" {
+		resp.BindingSignature = ed25519.Sign(
+			s.key,
+			backend.AttestedResponseBinding(*req, sig, ""),
+		)
+	}
+	return resp, nil
+}
+
+// opCertNextRefusal is the response error text for an opcert-next rule
+// refusal. The signer host recognises these texts and maps all but the
+// out-of-range one to a counter conflict.
+func opCertNextRefusal(err error) string {
+	for _, rule := range []error{
+		opcertrule.ErrBelowFloor,
+		opcertrule.ErrAboveIssued,
+		opcertrule.ErrKESBackdated,
+		opcertrule.ErrOutOfRange,
+	} {
+		if errors.Is(err, rule) {
+			return rule.Error()
+		}
+	}
+	return "request refused"
 }
 
 func (s *Service) install(
@@ -517,24 +637,46 @@ func (s *Service) install(
 		s.challenges = make(map[[requestNonceSize]byte]time.Time)
 		s.challengeNextExpiry = time.Time{}
 		s.seen = make(map[[requestNonceSize]byte]struct{})
-		s.counter = 0
-		s.hasCounter = false
-		s.payloadHash = nil
+		s.scopes = make(map[string]scopeState)
 	}
 	// Restore under the same lock as the install, so no Sign can run between
-	// them. The counter only ever rises, and its payload hash travels with
-	// it: when the stored counter wins, so does its hash. At an equal
-	// counter the hash already held stays, and a stored one fills a gap.
+	// them. State only ever advances, and a scope's payload hash travels with
+	// its counter: when the stored counter wins, so does its hash. At an equal
+	// counter the hash already held stays, and a stored one fills a gap. The
+	// floor, and the KES period at an equal last issue number, only rise.
 	if restored != nil {
-		switch {
-		case !s.hasCounter || restored.LastIssued > s.counter:
-			s.counter = restored.LastIssued
-			s.hasCounter = true
-			s.payloadHash = bytes.Clone(restored.PayloadHash)
-		case restored.LastIssued == s.counter && s.payloadHash == nil:
-			s.payloadHash = bytes.Clone(restored.PayloadHash)
+		scopes := maps.Clone(s.scopes)
+		for name, stored := range restored.scopes {
+			current, held := scopes[name]
+			scopes[name] = mergeScope(current, held, stored)
+		}
+		s.scopes = scopes
+	}
+}
+
+// mergeScope combines the counter state a service holds with a stored one,
+// never lowering the issue number, the floor, or the recorded KES period.
+func mergeScope(current scopeState, held bool, stored scopeState) scopeState {
+	if !held {
+		return stored
+	}
+	merged := current
+	switch {
+	case stored.rule.NextIssueNumber > current.rule.NextIssueNumber:
+		merged = stored
+	case stored.rule.NextIssueNumber == current.rule.NextIssueNumber:
+		if current.payloadHash == nil {
+			merged.payloadHash = stored.payloadHash
+		}
+		if stored.rule.LastIssued == current.rule.LastIssued {
+			merged.rule.LastIssuedPeriod = max(
+				current.rule.LastIssuedPeriod,
+				stored.rule.LastIssuedPeriod,
+			)
 		}
 	}
+	merged.rule.Floor = max(current.rule.Floor, stored.rule.Floor)
+	return merged
 }
 
 func (s *Service) deleteChallenge(

@@ -99,8 +99,7 @@ For an unprofiled workload, the evidence must commit to
 For a non-empty profile, let `LP(x)` be `decimal(len(x)) || ":" || x`; the
 evidence must instead commit to
 `sha256(LP("bursa-attested-inventory-profile/1") || LP("bursa-attested-signer/1") || LP(nonce) || LP(profile) || for each key: decimal(len(role)) || ":" || role || public_key)`.
-Nitro is legacy/unprofiled only and carries the unprofiled digest in the
-document's `user_data`. Confidential Space carries the selected digest as
+Nitro carries the selected digest in the document's `user_data`. Confidential Space carries the selected digest as
 `hex(binding)` in the token's `eat_nonce`; Armory signs the profile-bound digest
 with the device identity key. Keys are identified by their Cardano key hash
 (blake2b-224 of the public key) and carry the role the enclave attests:
@@ -218,10 +217,10 @@ the enclave image, outside the signer:
 
 The production workload, host proxy, provisioning/reload flow, KMS policy, and
 PCR build and rotation procedure are documented in
-[`nitro-custody.md`](nitro-custody.md). That enclave signs only `opcert`
-requests with an explicit issue counter. It implements no profile, so a Nitro
-backend must leave `profile` empty and uses only the legacy unprofiled inventory
-digest.
+[`nitro-custody.md`](nitro-custody.md). That enclave signs `opcert` and
+`opcert-next` requests. It serves the profiles it was started with, each with
+its own counter state; a Nitro backend sets `profile` only to one of them, and
+leaves it empty for an enclave started without any.
 
 ## GCP Confidential Space
 
