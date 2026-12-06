@@ -202,6 +202,19 @@ func TestOpenCounterStateRefusesUnknownVersion(t *testing.T) {
 	require.ErrorIs(t, reloadWithState(restarted, env, state), ErrCounterState)
 }
 
+func TestOpenCounterStateRefusesFutureVersion(t *testing.T) {
+	t.Parallel()
+	evidence := testEvidence(t, 6)
+	first, _, _ := newTestService(t, evidence)
+	env := provisionTestKey(t, first)
+	state := sealRawState(
+		t, testSealKey(t), env.PublicKey, env.KMSKeyID,
+		"bursa-nitro-counter/4", 5, bytes.Repeat([]byte{1}, 32),
+	)
+	restarted, _, _ := newTestService(t, evidence)
+	require.ErrorIs(t, reloadWithState(restarted, env, state), ErrCounterState)
+}
+
 func TestReloadAtEqualCounterMergesPayloadHash(t *testing.T) {
 	t.Parallel()
 	evidence := testEvidence(t, 6)
@@ -216,7 +229,8 @@ func TestReloadAtEqualCounterMergesPayloadHash(t *testing.T) {
 	_, err := signPayload(service, env.PublicKey, original, 1)
 	require.NoError(t, err)
 	foreign, err := sealCounterState(
-		sealKey, env.PublicKey, env.KMSKeyID, 5, hashPayload(other),
+		sealKey, env.PublicKey, env.KMSKeyID,
+		explicitScopes(5, hashPayload(other)),
 	)
 	require.NoError(t, err)
 	require.NoError(t, reloadWithState(service, env, foreign))
@@ -231,7 +245,8 @@ func TestReloadAtEqualCounterMergesPayloadHash(t *testing.T) {
 		restarted, env, sealV1State(t, sealKey, env.PublicKey, env.KMSKeyID, 5),
 	))
 	stored, err := sealCounterState(
-		sealKey, env.PublicKey, env.KMSKeyID, 5, hashPayload(original),
+		sealKey, env.PublicKey, env.KMSKeyID,
+		explicitScopes(5, hashPayload(original)),
 	)
 	require.NoError(t, err)
 	require.NoError(t, reloadWithState(restarted, env, stored))

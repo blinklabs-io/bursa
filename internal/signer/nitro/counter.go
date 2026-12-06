@@ -18,37 +18,80 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
+	"github.com/blinklabs-io/bursa/internal/signer/opcertrule"
 )
 
 const (
 	// counterStateVersion names the sealed counter record. It is bound into
 	// the AEAD additional data, so a record of another version is refused.
-	// Version 2 adds the hash of the payload last signed at the counter;
-	// version 1 records still load through counterStateVersionV1.
-	counterStateVersion = "bursa-nitro-counter/2"
-	// counterStateVersionV1 is the previous record, which holds no payload
+	// Version 3 holds one scope per served profile, each with the
+	// opcert-next rule state and the hash of the payload last signed;
+	// versions 1 and 2 still load, as the unprofiled scope.
+	counterStateVersion = "bursa-nitro-counter/3"
+	// counterStateVersionV2 is the record of a single counter and the hash of
+	// the payload signed at it.
+	counterStateVersionV2 = "bursa-nitro-counter/2"
+	// counterStateVersionV1 is the oldest record, which holds no payload
 	// hash. It still loads, and allows no re-sign at its counter.
 	counterStateVersionV1 = "bursa-nitro-counter/1"
 	// counterSealLabel separates the sealing key from the envelope's data key
 	// use of the same KMS data key.
 	counterSealLabel = "bursa-nitro-counter-seal/1"
 	// maxSealedStateSize bounds a sealed counter state, as the Confidential
-	// Space counter object is bounded.
+	// Space counter object is bounded. maxProfiles scopes at their widest
+	// fit within it.
 	maxSealedStateSize = 4096
+	// maxProfiles bounds the profiles one enclave serves, so the sealed state
+	// of every scope fits in maxSealedStateSize.
+	maxProfiles = 8
+	// maxProfileLength bounds a profile name, as the armory device does.
+	maxProfileLength = 32
 )
+
+// validateProfileName applies the armory device's rule, which the
+// Confidential Space workload applies too: 1 to 32 letters, digits and
+// "._@-".
+func validateProfileName(name string) error {
+	if name == "" || len(name) > maxProfileLength {
+		return fmt.Errorf(
+			"profile name must be 1 to %d characters", maxProfileLength,
+		)
+	}
+	for _, c := range name {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			c == '.', c == '_', c == '@', c == '-':
+		default:
+			return fmt.Errorf("profile name %q has an invalid character", name)
+		}
+	}
+	return nil
+}
+
+// scopeRecord is the plaintext of one scope in a sealed counter record.
+type scopeRecord struct {
+	NextIssueNumber  uint64 `json:"next_issue_number"`
+	Floor            uint64 `json:"floor"`
+	LastIssued       uint64 `json:"last_issued"`
+	LastIssuedPeriod uint64 `json:"last_issued_period"`
+	// PayloadHash is the SHA-256 of the exact 48-byte payload signed at
+	// LastIssued.
+	PayloadHash []byte `json:"payload_hash,omitempty"`
+}
 
 // counterState is the plaintext of the sealed counter record. A record exists
 // only once a signature was issued, so its presence means a counter is known.
+// Version 3 carries Scopes; versions 1 and 2 carry LastIssued and, from
+// version 2, PayloadHash.
 type counterState struct {
-	Version string `json:"version"`
-	KeyHash string `json:"key_hash"`
-	// LastIssued is the highest issue counter the enclave signed.
-	LastIssued uint64 `json:"last_issued"`
-	// PayloadHash is the SHA-256 of the exact 48-byte payload signed at
-	// LastIssued. A version 1 record has none.
-	PayloadHash []byte `json:"payload_hash,omitempty"`
+	Version     string                 `json:"version"`
+	KeyHash     string                 `json:"key_hash"`
+	LastIssued  uint64                 `json:"last_issued,omitempty"`
+	PayloadHash []byte                 `json:"payload_hash,omitempty"`
+	Scopes      map[string]scopeRecord `json:"scopes,omitempty"`
 }
 
 // payloadHashSize is the length of a SHA-256 digest.
@@ -63,11 +106,19 @@ func hashPayload(payload []byte) []byte {
 	return sum[:]
 }
 
-// counterRecord is an authenticated counter state.
+// scopeState is the counter state of one served profile: the opcert-next
+// rule state, and the hash of the payload signed at its last issue number.
+// payloadHash is nil when the state came from a record that holds none, which
+// allows no re-sign at that issue number.
+type scopeState struct {
+	rule        opcertrule.State
+	payloadHash []byte
+}
+
+// counterRecord is an authenticated counter state: one scope per profile,
+// with "" the unprofiled scope.
 type counterRecord struct {
-	LastIssued uint64
-	// PayloadHash is nil for a version 1 record.
-	PayloadHash []byte
+	scopes map[string]scopeState
 }
 
 // deriveSealKey derives the counter sealing key from the KMS data key. Only
@@ -106,21 +157,32 @@ func counterGCM(sealKey []byte) (cipher.AEAD, error) {
 func sealCounterState(
 	sealKey, pub []byte,
 	kmsKeyID string,
-	lastIssued uint64,
-	payloadHash []byte,
+	scopes map[string]scopeState,
 ) ([]byte, error) {
-	if len(payloadHash) != payloadHashSize {
-		return nil, errors.New("counter state needs a payload hash")
+	if len(scopes) == 0 || len(scopes) > maxProfiles {
+		return nil, errors.New("counter state needs 1 to maxProfiles scopes")
+	}
+	records := make(map[string]scopeRecord, len(scopes))
+	for name, scope := range scopes {
+		if len(scope.payloadHash) != payloadHashSize {
+			return nil, errors.New("counter state needs a payload hash")
+		}
+		records[name] = scopeRecord{
+			NextIssueNumber:  scope.rule.NextIssueNumber,
+			Floor:            scope.rule.Floor,
+			LastIssued:       scope.rule.LastIssued,
+			LastIssuedPeriod: scope.rule.LastIssuedPeriod,
+			PayloadHash:      scope.payloadHash,
+		}
 	}
 	gcm, err := counterGCM(sealKey)
 	if err != nil {
 		return nil, err
 	}
 	plain, err := json.Marshal(counterState{
-		Version:     counterStateVersion,
-		KeyHash:     backend.HashPublicKey(pub).String(),
-		LastIssued:  lastIssued,
-		PayloadHash: payloadHash,
+		Version: counterStateVersion,
+		KeyHash: backend.HashPublicKey(pub).String(),
+		Scopes:  records,
 	})
 	if err != nil {
 		return nil, err
@@ -162,7 +224,7 @@ func openCounterState(
 	nonce, ciphertext := sealed[:gcm.NonceSize()], sealed[gcm.NonceSize():]
 	var plain []byte
 	var version string
-	for _, candidate := range []string{counterStateVersion, counterStateVersionV1} {
+	for _, candidate := range []string{counterStateVersion, counterStateVersionV2, counterStateVersionV1} {
 		opened, err := gcm.Open(
 			nil,
 			nonce,
@@ -191,9 +253,32 @@ func openCounterState(
 			errors.New("state identity mismatch"),
 		)
 	}
-	record := counterRecord{LastIssued: state.LastIssued}
+	if version == counterStateVersion {
+		return openScopes(state)
+	}
+	if len(state.Scopes) != 0 {
+		return counterRecord{}, fmt.Errorf(
+			"%w: %s state holds scopes",
+			ErrCounterState,
+			version,
+		)
+	}
+	// A record from before profiles is the unprofiled scope. Every number up
+	// to LastIssued was issued, so the next is the one after it. An earlier
+	// enclave could issue math.MaxUint64, which has no successor: that scope
+	// keeps it as the last issue number, and Sign refuses every request
+	// after it.
+	scope := scopeState{rule: opcertrule.State{
+		NextIssueNumber: math.MaxUint64,
+		LastIssued:      math.MaxUint64,
+	}}
+	if state.LastIssued != math.MaxUint64 {
+		scope.rule = opcertrule.Record(
+			opcertrule.State{}, state.LastIssued, 0,
+		)
+	}
 	switch version {
-	case counterStateVersion:
+	case counterStateVersionV2:
 		if len(state.PayloadHash) != payloadHashSize {
 			return counterRecord{}, fmt.Errorf(
 				"%w: payload hash must be %d bytes",
@@ -201,7 +286,7 @@ func openCounterState(
 				payloadHashSize,
 			)
 		}
-		record.PayloadHash = state.PayloadHash
+		scope.payloadHash = state.PayloadHash
 	case counterStateVersionV1:
 		if len(state.PayloadHash) != 0 {
 			return counterRecord{}, fmt.Errorf(
@@ -210,5 +295,51 @@ func openCounterState(
 			)
 		}
 	}
-	return record, nil
+	return counterRecord{scopes: map[string]scopeState{"": scope}}, nil
+}
+
+// openScopes validates the scopes of a current-version record.
+func openScopes(state counterState) (counterRecord, error) {
+	if state.LastIssued != 0 || len(state.PayloadHash) != 0 {
+		return counterRecord{}, fmt.Errorf(
+			"%w: scoped state holds a single counter",
+			ErrCounterState,
+		)
+	}
+	if len(state.Scopes) == 0 || len(state.Scopes) > maxProfiles {
+		return counterRecord{}, fmt.Errorf(
+			"%w: state must hold 1 to %d scopes",
+			ErrCounterState,
+			maxProfiles,
+		)
+	}
+	scopes := make(map[string]scopeState, len(state.Scopes))
+	for name, scope := range state.Scopes {
+		if name != "" {
+			if err := validateProfileName(name); err != nil {
+				return counterRecord{}, fmt.Errorf(
+					"%w: %w", ErrCounterState, err,
+				)
+			}
+		}
+		if len(scope.PayloadHash) != payloadHashSize ||
+			scope.NextIssueNumber == 0 ||
+			scope.LastIssued >= scope.NextIssueNumber {
+			return counterRecord{}, fmt.Errorf(
+				"%w: scope %q is malformed",
+				ErrCounterState,
+				name,
+			)
+		}
+		scopes[name] = scopeState{
+			rule: opcertrule.State{
+				NextIssueNumber:  scope.NextIssueNumber,
+				Floor:            scope.Floor,
+				LastIssued:       scope.LastIssued,
+				LastIssuedPeriod: scope.LastIssuedPeriod,
+			},
+			payloadHash: scope.PayloadHash,
+		}
+	}
+	return counterRecord{scopes: scopes}, nil
 }
