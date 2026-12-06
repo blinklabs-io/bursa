@@ -193,11 +193,12 @@ chooses the issue number with the armory device's rules
 (`internal/signer/opcertrule`), as the Confidential Space workload does. It
 issues the chain counter plus one and returns it as `issue_counter`, signing
 the payload with that number in place. It refuses a chain counter below the
-highest one reported, above the last number it issued, or with no successor,
-and it refuses a KES period below the one recorded for the last number, while
-it signs the last number again at an equal or higher period. A refusal
-carries the rule's text in the response, consumes no nonce and changes no
-state; the signer maps the three counter texts to a counter conflict. The
+highest one reported, above the last number it issued, or at or above the
+maximum uint64 minus 2, as it never issues a number at or above the maximum
+uint64 minus 1. It refuses a KES period below the one recorded for the last
+number, while it signs the last number again at an equal or higher period. A
+refusal carries the rule's text in the response, consumes no nonce and changes
+no state; the signer maps the three counter texts to a counter conflict. The
 enclave seals the floor, the last number and its KES period with each
 signature. An explicit `opcert` request records its number and period too, so
 a later `opcert-next` is checked against it, and an explicit counter with no
