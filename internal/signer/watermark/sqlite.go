@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	_ "modernc.org/sqlite"
@@ -193,6 +194,36 @@ func (s *SqliteWatermark) Commit(
 		return fmt.Errorf("watermark commit: %w", err)
 	}
 	return nil
+}
+
+// PruneSlotRecords implements SlotPruner. The slot suffix is compared as a
+// number, since decimal text does not sort numerically.
+func (s *SqliteWatermark) PruneSlotRecords(
+	ctx context.Context,
+	key backend.KeyHash,
+	scopePrefix string,
+	below uint64,
+) (int64, error) {
+	prefix := recordKey(key, scopePrefix)
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM watermark
+		 WHERE substr(record_key, 1, ?) = ?
+		   AND length(substr(record_key, ?)) BETWEEN 1 AND 18
+		   AND substr(record_key, ?) NOT GLOB '*[^0-9]*'
+		   AND CAST(substr(record_key, ?) AS INTEGER) < ?`,
+		utf8.RuneCountInString(prefix), prefix,
+		utf8.RuneCountInString(prefix)+1,
+		utf8.RuneCountInString(prefix)+1,
+		utf8.RuneCountInString(prefix)+1,
+		slotPruneBound(below))
+	if err != nil {
+		return 0, fmt.Errorf("watermark prune slot records: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("watermark prune slot records: %w", err)
+	}
+	return n, nil
 }
 
 func (s *SqliteWatermark) CounterFor(

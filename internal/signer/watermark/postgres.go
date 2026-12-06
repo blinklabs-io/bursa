@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	"github.com/jackc/pgx/v5"
@@ -319,6 +320,32 @@ func (s *PostgresWatermark) Commit(
 		return fmt.Errorf("watermark commit: %w", err)
 	}
 	return nil
+}
+
+// PruneSlotRecords implements SlotPruner. The slot suffix is compared as a
+// number, since decimal text does not sort numerically. The CASE keeps the
+// cast off rows whose suffix is not a short decimal, which Postgres would
+// otherwise fail the whole statement on.
+func (s *PostgresWatermark) PruneSlotRecords(
+	ctx context.Context,
+	key backend.KeyHash,
+	scopePrefix string,
+	below uint64,
+) (int64, error) {
+	prefix := recordKey(key, scopePrefix)
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM signer_watermark
+		 WHERE left(record_key, $1::int) = $2
+		   AND CASE
+		     WHEN substr(record_key, $1::int + 1) ~ '^[0-9]{1,18}$'
+		     THEN substr(record_key, $1::int + 1)::bigint < $3::bigint
+		     ELSE false
+		   END`,
+		utf8.RuneCountInString(prefix), prefix, slotPruneBound(below))
+	if err != nil {
+		return 0, fmt.Errorf("watermark prune slot records: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 func (s *PostgresWatermark) CounterFor(

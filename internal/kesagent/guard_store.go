@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"sync"
 	"time"
@@ -73,6 +74,10 @@ const sharedGuardTimeout = 5 * time.Second
 //     the first header body recorded for a slot wins on every replica, an
 //     identical body passes again (a retry), and a different body is refused
 //     as ErrSlotEquivocation.
+//   - A slot record is only read while a header for its slot could still pass
+//     the period floor, so when the floor rises the records of slots more
+//     than one KES period below it are deleted, if the store implements
+//     watermark.SlotPruner and slotsPerKESPeriod is set.
 //   - Refusing a slot older than the last one signed is per replica: the
 //     replica's own last signed slot, held in memory, as an extra check.
 type sharedGuard struct {
@@ -86,12 +91,23 @@ type sharedGuard struct {
 	// the write.
 	onWrite func(d time.Duration, failed bool)
 
+	// slotsPerKESPeriod, when set before the guard is used, lets the guard
+	// prune slot records a floor can no longer reach. The agent only signs a
+	// header whose slot lies in the requested period, so a slot below the
+	// floor's first slot is refused as ErrPeriodRollback before its record is
+	// read.
+	slotsPerKESPeriod uint64
+
 	mu      sync.Mutex
 	floor   uint64
 	set     bool
 	slot    uint64
 	slotSet bool
 	fresh   bool
+
+	// prunedFloor is the floor the last prune attempt ran for.
+	prunedFloor    uint64
+	prunedFloorSet bool
 }
 
 // newSharedGuard opens the guard of the profile for coldVKey on the network
@@ -211,7 +227,29 @@ func (g *sharedGuard) AuthorizeHeader(
 	if !g.slotSet || slot > g.slot {
 		g.slot, g.slotSet = slot, true
 	}
+	g.pruneSlotRecordsLocked()
 	return nil
+}
+
+// pruneSlotRecordsLocked deletes the slot records more than one KES period
+// below the floor, once per floor value. Housekeeping: a failure leaves the
+// records for the next floor and never fails the signature. Caller holds g.mu.
+func (g *sharedGuard) pruneSlotRecordsLocked() {
+	pruner, ok := g.store.(watermark.SlotPruner)
+	if !ok || g.slotsPerKESPeriod == 0 || !g.set || g.floor < 2 {
+		return
+	}
+	if g.prunedFloorSet && g.prunedFloor >= g.floor {
+		return
+	}
+	g.prunedFloor, g.prunedFloorSet = g.floor, true
+	if (g.floor - 1) > math.MaxUint64/g.slotsPerKESPeriod {
+		return
+	}
+	below := (g.floor - 1) * g.slotsPerKESPeriod
+	ctx, cancel := context.WithTimeout(context.Background(), sharedGuardTimeout)
+	defer cancel()
+	_, _ = pruner.PruneSlotRecords(ctx, g.key, g.slotPrefix, below)
 }
 
 // raiseFloorLocked raises the shared floor to period. On a refusal it reloads

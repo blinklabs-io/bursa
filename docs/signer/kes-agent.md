@@ -391,6 +391,9 @@ before the setting existed, so existing records apply unchanged.
   recorded for a slot wins on every replica; the identical body may be signed
   again (a retry); a different body is refused as an equivocation. Two
   replicas can never both sign different headers for one slot.
+  When the floor rises, the records of slots more than one KES period below
+  it are deleted: a header for such a slot is refused by the floor before its
+  record is read.
 - Refusing a slot older than the last one signed is per replica, from the
   replica's own memory, and starts empty on each start.
 
