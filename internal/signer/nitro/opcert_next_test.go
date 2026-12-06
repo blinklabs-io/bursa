@@ -814,3 +814,36 @@ func TestRPCCarriesOpCertNextAndProfiles(t *testing.T) {
 	require.Nil(t, refused.IssueCounter)
 	require.Empty(t, refused.SealedState)
 }
+
+func TestIdenticalResignKeepsMergedKESPeriod(t *testing.T) {
+	t.Parallel()
+	evidence := testEvidence(t, 6)
+	service, _, _ := newTestService(t, evidence)
+	env := provisionTestKey(t, service)
+	pub := env.PublicKey
+	payload := opcertPayload(0x11, 6, 100)
+	_, err := signPayload(service, pub, payload, 1)
+	require.NoError(t, err)
+	// a record of the same issue number at a higher KES period raises the
+	// recorded period and keeps the held payload hash
+	raised, err := sealCounterState(
+		testSealKey(t), pub, env.KMSKeyID,
+		map[string]scopeState{"": {
+			rule:        opcertrule.Record(opcertrule.State{}, 6, 120),
+			payloadHash: hashPayload(opcertPayload(0x11, 6, 120)),
+		}},
+	)
+	require.NoError(t, err)
+	require.NoError(t, reloadWithState(service, env, raised))
+	requireRefused(t, service, pub, "", 5, 110, 2, refusalBackdated)
+
+	// re-signing the identical payload lowers the period neither in memory
+	// nor in the sealed state
+	again, err := signPayload(service, pub, payload, 3)
+	require.NoError(t, err)
+	requireRefused(t, service, pub, "", 5, 110, 4, refusalBackdated)
+	restarted, _, _ := newTestService(t, evidence)
+	require.NoError(t, reloadWithState(restarted, env, again.SealedState))
+	requireRefused(t, restarted, pub, "", 5, 110, 5, refusalBackdated)
+	requireIssued(t, restarted, pub, "", 5, 120, 6, 6)
+}

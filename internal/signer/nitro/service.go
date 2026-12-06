@@ -563,8 +563,12 @@ func (s *Service) Sign(
 					ErrProtocol,
 				)
 			}
+			// Nothing new is issued, so the state stays as it is. Recording
+			// the payload's KES period would lower one a reload raised.
+			next = cur.rule
+		} else {
+			next = opcertrule.Record(cur.rule, chainOrIssue, period)
 		}
-		next = opcertrule.Record(cur.rule, chainOrIssue, period)
 	}
 	// Seal before consuming the nonce or changing the state, so a sealing
 	// failure releases nothing and changes nothing.
