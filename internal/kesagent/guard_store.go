@@ -253,7 +253,12 @@ func (g *sharedGuard) pruneSlotRecordsLocked() {
 	below := (g.floor - 1) * g.slotsPerKESPeriod
 	ctx, cancel := context.WithTimeout(context.Background(), sharedGuardTimeout)
 	defer cancel()
-	_, _ = pruner.PruneSlotRecords(ctx, g.key, g.slotPrefix, below)
+	// timedWrite reports a failure to onWrite, which counts it as a guard
+	// store error.
+	_ = g.timedWrite(func() error {
+		_, err := pruner.PruneSlotRecords(ctx, g.key, g.slotPrefix, below)
+		return err
+	})
 }
 
 // raiseFloorLocked raises the shared floor to period. On a refusal it reloads

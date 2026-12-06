@@ -19,6 +19,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	"github.com/blinklabs-io/bursa/internal/signer/watermark"
@@ -241,4 +242,36 @@ func TestPostgresPruneOnEveryFloorAdvance(t *testing.T) {
 	checkPruneOnEveryFloorAdvance(t, func(t *testing.T) SharedGuardStore {
 		return testPGStore(t)
 	})
+}
+
+// failingPruneStore is a store whose slot record prune always fails.
+type failingPruneStore struct {
+	SharedGuardStore
+}
+
+func (failingPruneStore) PruneSlotRecords(
+	context.Context, backend.KeyHash, string, uint64,
+) (int64, error) {
+	return 0, errors.New("prune failed")
+}
+
+// A failed prune never fails the signature, but it is reported as a failed
+// store write, so the guard store error metric counts it.
+func TestSlotRecordPruneFailureReported(t *testing.T) {
+	t.Parallel()
+	store := failingPruneStore{watermark.NewMemWatermark()}
+	g := openSharedGuard(t, store, newColdKey(t), epoch)
+	g.slotsPerKESPeriod = 10
+	var failed int
+	g.onWrite = func(_ time.Duration, f bool) {
+		if f {
+			failed++
+		}
+	}
+	if err := g.AuthorizeHeader("k", 5, 52, []byte("body")); err != nil {
+		t.Fatalf("AuthorizeHeader slot 52: %v", err)
+	}
+	if failed != 1 {
+		t.Fatalf("failed store writes reported: %d, want 1 (the prune)", failed)
+	}
 }
