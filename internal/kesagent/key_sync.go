@@ -210,6 +210,7 @@ func (p *profile) syncInstalledKey(ctx context.Context) error {
 		p.active.close()
 		p.setActiveLocked(nil)
 		p.guardedSet = false
+		p.wipeQueuedPushesLocked()
 		p.seenSet = false
 		// No key at all, so not an exhausted one either.
 		p.metrics.setExhausted(false)

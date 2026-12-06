@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/blinklabs-io/bursa/internal/kesagent/securemem"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -131,4 +132,103 @@ func TestSyncDropClearsExhausted(t *testing.T) {
 	); got != 0 {
 		t.Fatalf("exhausted gauge = %v, want 0 (no active key)", got)
 	}
+}
+
+// queuePush subscribes to a's profile and leaves one key push queued on the
+// subscription, as a serve-key subscriber that has not read it yet would.
+func queuePush(t *testing.T, a *Agent) chan KeyPush {
+	t.Helper()
+	p := sole(t, a)
+	id, ch, current := p.subscribe()
+	t.Cleanup(func() { p.unsubscribe(id) })
+	if current == nil {
+		t.Fatal("subscribe returned no key push")
+	}
+	securemem.Wipe(current.KESSignKey)
+	p.mu.Lock()
+	p.broadcastLocked()
+	p.mu.Unlock()
+	if len(ch) != 1 {
+		t.Fatalf("queued pushes = %d, want 1", len(ch))
+	}
+	return ch
+}
+
+// TestDropKeyWipesQueuedPushes: once a replica stops serving a dropped key,
+// no push of it stays queued for a serve-key subscriber, whether the drop
+// was local or reached the replica through the shared key store.
+func TestDropKeyWipesQueuedPushes(t *testing.T) {
+	t.Parallel()
+	t.Run("local", func(t *testing.T) {
+		t.Parallel()
+		r, _ := memReplicas()
+		cold := newColdKey(t)
+		a := sharedKeyAgent(t, cold, r, testSealer(t))
+		vkey, err := a.GenStagedKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.InstallKey(makeOpCert(t, vkey, 7, 3, cold)); err != nil {
+			t.Fatal(err)
+		}
+		ch := queuePush(t, a)
+		if err := a.DropKey("active"); err != nil {
+			t.Fatal(err)
+		}
+		if len(ch) != 0 {
+			t.Fatal("a push of the dropped key is still queued")
+		}
+	})
+	t.Run("staged only", func(t *testing.T) {
+		t.Parallel()
+		r, _ := memReplicas()
+		cold := newColdKey(t)
+		a := sharedKeyAgent(t, cold, r, testSealer(t))
+		vkey, err := a.GenStagedKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.InstallKey(makeOpCert(t, vkey, 7, 3, cold)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.GenStagedKey(); err != nil {
+			t.Fatal(err)
+		}
+		ch := queuePush(t, a)
+		if err := a.DropKey("staged"); err != nil {
+			t.Fatal(err)
+		}
+		if len(ch) != 1 {
+			t.Fatal("dropping the staged key discarded a push of the active key")
+		}
+		kp := <-ch
+		securemem.Wipe(kp.KESSignKey)
+	})
+	t.Run("synced", func(t *testing.T) {
+		t.Parallel()
+		ra, rb := memReplicas()
+		cold := newColdKey(t)
+		sealer := testSealer(t)
+		a := sharedKeyAgent(t, cold, ra, sealer)
+		b := sharedKeyAgent(t, cold, rb, sealer)
+		vkey, err := a.GenStagedKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.InstallKey(makeOpCert(t, vkey, 7, 3, cold)); err != nil {
+			t.Fatal(err)
+		}
+		syncKeys(t, "B", b)
+		ch := queuePush(t, b)
+		if err := a.DropKey("active"); err != nil {
+			t.Fatal(err)
+		}
+		syncKeys(t, "B", b)
+		if b.Info().HasActiveKey {
+			t.Fatal("B still holds the key dropped from the shared store")
+		}
+		if len(ch) != 0 {
+			t.Fatal("B still has a push of the dropped key queued")
+		}
+	})
 }

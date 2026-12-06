@@ -639,6 +639,7 @@ func (p *profile) DropKey(ctx context.Context, target string) error {
 		p.active.close()
 		p.setActiveLocked(nil)
 		p.guardedSet = false
+		p.wipeQueuedPushesLocked()
 	}
 	if staged {
 		p.staged.close()
@@ -990,6 +991,20 @@ func (p *profile) dropQueuedPushesBelowFloorLocked() {
 			default:
 				securemem.Wipe(kp.KESSignKey)
 			}
+		default:
+		}
+	}
+}
+
+// wipeQueuedPushesLocked drains and wipes every key push still queued for a
+// serve-key subscriber, so a dropped key is not handed to a producer that has
+// not read its push yet. A push already written cannot be recalled. Caller
+// holds p.mu.
+func (p *profile) wipeQueuedPushesLocked() {
+	for _, ch := range p.subs {
+		select {
+		case kp := <-ch:
+			securemem.Wipe(kp.KESSignKey)
 		default:
 		}
 	}
