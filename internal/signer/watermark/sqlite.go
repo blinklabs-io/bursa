@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"unicode/utf8"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
@@ -196,8 +197,9 @@ func (s *SqliteWatermark) Commit(
 	return nil
 }
 
-// PruneSlotRecords implements SlotPruner. The slot suffix is compared as a
-// number, since decimal text does not sort numerically.
+// PruneSlotRecords implements SlotPruner. Decimal text does not sort
+// numerically, so the slot is compared by length first, then as text of
+// equal length; no cast, so no slot is out of range.
 func (s *SqliteWatermark) PruneSlotRecords(
 	ctx context.Context,
 	key backend.KeyHash,
@@ -205,17 +207,17 @@ func (s *SqliteWatermark) PruneSlotRecords(
 	below uint64,
 ) (int64, error) {
 	prefix := recordKey(key, scopePrefix)
+	bound := strconv.FormatUint(below, 10)
 	res, err := s.db.ExecContext(ctx,
 		`DELETE FROM watermark
-		 WHERE substr(record_key, 1, ?) = ?
-		   AND length(substr(record_key, ?)) BETWEEN 1 AND 18
-		   AND substr(record_key, ?) NOT GLOB '*[^0-9]*'
-		   AND CAST(substr(record_key, ?) AS INTEGER) < ?`,
-		utf8.RuneCountInString(prefix), prefix,
-		utf8.RuneCountInString(prefix)+1,
-		utf8.RuneCountInString(prefix)+1,
-		utf8.RuneCountInString(prefix)+1,
-		slotPruneBound(below))
+		 WHERE substr(record_key, 1, ?1) = ?2
+		   AND substr(record_key, ?1 + 1) NOT GLOB '*[^0-9]*'
+		   AND (substr(record_key, ?1 + 1) = '0'
+		     OR substr(record_key, ?1 + 1) GLOB '[1-9]*')
+		   AND (length(substr(record_key, ?1 + 1)) < ?3
+		     OR (length(substr(record_key, ?1 + 1)) = ?3
+		       AND substr(record_key, ?1 + 1) < ?4))`,
+		utf8.RuneCountInString(prefix), prefix, len(bound), bound)
 	if err != nil {
 		return 0, fmt.Errorf("watermark prune slot records: %w", err)
 	}

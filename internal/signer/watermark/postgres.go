@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -322,10 +323,9 @@ func (s *PostgresWatermark) Commit(
 	return nil
 }
 
-// PruneSlotRecords implements SlotPruner. The slot suffix is compared as a
-// number, since decimal text does not sort numerically. The CASE keeps the
-// cast off rows whose suffix is not a short decimal, which Postgres would
-// otherwise fail the whole statement on.
+// PruneSlotRecords implements SlotPruner. Decimal text does not sort
+// numerically, so the slot is compared by length first, then as text of
+// equal length; no cast, so no slot is out of range.
 func (s *PostgresWatermark) PruneSlotRecords(
 	ctx context.Context,
 	key backend.KeyHash,
@@ -333,15 +333,15 @@ func (s *PostgresWatermark) PruneSlotRecords(
 	below uint64,
 ) (int64, error) {
 	prefix := recordKey(key, scopePrefix)
+	bound := strconv.FormatUint(below, 10)
 	tag, err := s.pool.Exec(ctx,
 		`DELETE FROM signer_watermark
 		 WHERE left(record_key, $1::int) = $2
-		   AND CASE
-		     WHEN substr(record_key, $1::int + 1) ~ '^[0-9]{1,18}$'
-		     THEN substr(record_key, $1::int + 1)::bigint < $3::bigint
-		     ELSE false
-		   END`,
-		utf8.RuneCountInString(prefix), prefix, slotPruneBound(below))
+		   AND substr(record_key, $1::int + 1) ~ '^(0|[1-9][0-9]*)$'
+		   AND (length(substr(record_key, $1::int + 1)) < $3::int
+		     OR (length(substr(record_key, $1::int + 1)) = $3::int
+		       AND substr(record_key, $1::int + 1) COLLATE "C" < $4::text COLLATE "C"))`,
+		utf8.RuneCountInString(prefix), prefix, len(bound), bound)
 	if err != nil {
 		return 0, fmt.Errorf("watermark prune slot records: %w", err)
 	}

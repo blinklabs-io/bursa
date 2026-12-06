@@ -38,8 +38,12 @@ func runPruneSlotRecords(
 	ctx := context.Background()
 	const prefix = "kes-agent:net-a:slot:"
 	const otherPrefix = "kes-agent:net-a/magic=2:slot:"
-	// 100 sorts below 39 as text; only a numeric comparison keeps it.
-	slots := []string{"5", "9", "10", "39", "40", "41", "100", "12345678901"}
+	// 100 sorts below 39 as text; only a numeric comparison keeps it. Slots
+	// past the signed 64-bit range are valid uint64 slots and compare too.
+	slots := []string{
+		"5", "9", "10", "39", "40", "41", "100", "12345678901",
+		"9223372036854775808", "18446744073709551614", "18446744073709551615",
+	}
 	for _, s := range slots {
 		for _, k := range []backend.KeyHash{key, other} {
 			for _, p := range []string{prefix, otherPrefix} {
@@ -49,8 +53,10 @@ func runPruneSlotRecords(
 			}
 		}
 	}
-	// Scopes under the prefix that are not a decimal slot are never deleted.
-	for _, s := range []string{"", "abc", "1x", "-1", "0000000000000000000001"} {
+	// Scopes under the prefix that are not a canonical decimal slot, as
+	// strconv.FormatUint writes it, are never deleted.
+	odd := []string{"", "abc", "1x", "-1", "05", "0000000000000000000001"}
+	for _, s := range odd {
 		if err := wm.Commit(ctx, key, prefix+s, []byte("body")); err != nil {
 			t.Fatalf("seed odd %q: %v", s, err)
 		}
@@ -79,7 +85,7 @@ func runPruneSlotRecords(
 			t.Errorf("slot %s of the pruned prefix survived", s)
 		}
 	}
-	for _, s := range []string{"40", "41", "100", "12345678901", "", "abc", "1x", "-1", "0000000000000000000001"} {
+	for _, s := range append(append([]string{}, slots[4:]...), odd...) {
 		if !kept(key, prefix, s) {
 			t.Errorf("slot %q of the pruned prefix was deleted", s)
 		}
@@ -96,15 +102,27 @@ func runPruneSlotRecords(
 	if n, err := wm.PruneSlotRecords(ctx, key, prefix, 40); err != nil || n != 0 {
 		t.Fatalf("second prune: deleted %d, err %v; want 0, nil", n, err)
 	}
-	// A bound above the signed 64-bit range deletes every numeric slot.
-	if _, err := wm.PruneSlotRecords(ctx, key, prefix, math.MaxUint64); err != nil {
-		t.Fatalf("prune above int64: %v", err)
+	// A bound past the signed 64-bit range still compares every slot: the
+	// slots below it go, the bound itself stays.
+	n, err = wm.PruneSlotRecords(ctx, key, prefix, math.MaxUint64)
+	if err != nil {
+		t.Fatalf("prune below MaxUint64: %v", err)
 	}
-	if kept(key, prefix, "12345678901") {
-		t.Error("slot 12345678901 survived a prune above every slot")
+	if n != 6 {
+		t.Fatalf("deleted %d records below MaxUint64, want 6", n)
 	}
-	if !kept(key, prefix, "abc") {
-		t.Error("non-numeric scope deleted by an unbounded prune")
+	for _, s := range slots[4 : len(slots)-1] {
+		if kept(key, prefix, s) {
+			t.Errorf("slot %s survived a prune below MaxUint64", s)
+		}
+	}
+	if !kept(key, prefix, "18446744073709551615") {
+		t.Error("slot MaxUint64 deleted by a prune below it")
+	}
+	for _, s := range odd {
+		if !kept(key, prefix, s) {
+			t.Errorf("scope %q deleted by a prune below MaxUint64", s)
+		}
 	}
 }
 

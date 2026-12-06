@@ -21,7 +21,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"sync"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
@@ -139,9 +138,11 @@ type CounterWatermark interface {
 // slot guard no longer needs.
 type SlotPruner interface {
 	// PruneSlotRecords deletes the payload records of key whose scope is
-	// scopePrefix followed by a decimal slot below the given slot. It leaves
-	// every other record alone: other keys, other prefixes, and scopes whose
-	// suffix is not a decimal number. It returns how many it deleted.
+	// scopePrefix followed by a slot below the given slot, written in
+	// canonical decimal as strconv.FormatUint writes it: any uint64, with no
+	// sign and no leading zero. It leaves every other record alone: other
+	// keys, other prefixes, and scopes whose suffix is not such a decimal. It
+	// returns how many it deleted.
 	PruneSlotRecords(
 		ctx context.Context,
 		key backend.KeyHash,
@@ -494,13 +495,4 @@ func (m *MemWatermark) CheckAndRaiseFloorAndCommit(
 	}
 	m.commitRecord(k, d)
 	return nil
-}
-
-// slotPruneBound clamps below to what a signed 64-bit column can compare
-// against: a slot above it cannot be stored, so every stored slot is below.
-func slotPruneBound(below uint64) int64 {
-	if below > math.MaxInt64 {
-		return math.MaxInt64
-	}
-	return int64(below)
 }
