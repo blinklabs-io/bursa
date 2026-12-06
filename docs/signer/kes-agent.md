@@ -393,7 +393,8 @@ before the setting existed, so existing records apply unchanged.
   replicas can never both sign different headers for one slot.
   When the floor rises, the records of slots more than one KES period below
   it are deleted: a header for such a slot is refused by the floor before its
-  record is read. A failed deletion never fails a signature; it is counted in
+  record is read. The deletion runs in the background, so no signature waits
+  for it. A failed deletion never fails a signature; it is counted in
   `bursa_kesagent_slot_guard_store_errors_total`.
 - Refusing a slot older than the last one signed is per replica, from the
   replica's own memory, and starts empty on each start.

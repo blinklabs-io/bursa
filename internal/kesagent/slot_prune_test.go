@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,6 +57,7 @@ func checkSlotRecordsPruned(t *testing.T, store SharedGuardStore) {
 	if _, err := a.SignHeader(5, spec.encode(t)); err != nil {
 		t.Fatalf("SignHeader slot 52: %v", err)
 	}
+	waitForPrunes(a.profiles[0].guard.(*sharedGuard))
 
 	has := func(k backend.KeyHash, p, s string) bool {
 		t.Helper()
@@ -137,6 +139,12 @@ func TestMemSlotRecordsNotPruned(t *testing.T) {
 	}
 }
 
+// waitForPrunes waits for the slot record prunes g has scheduled. Callers
+// sign nothing meanwhile.
+func waitForPrunes(g *sharedGuard) {
+	g.pruneDone.Wait()
+}
+
 // hasSlotRecord reports whether store still holds a record for scope: a
 // divergent body is refused (ErrConflict) only where a record remains. Any
 // other error fails the test rather than reading as a deletion.
@@ -192,6 +200,7 @@ func checkPruneOnEveryFloorAdvance(
 		); !errors.Is(err, ErrSlotEquivocation) {
 			t.Fatalf("slot 52: want ErrSlotEquivocation, got %v", err)
 		}
+		waitForPrunes(g)
 		if floor, _ := g.Floor(); floor != 5 {
 			t.Fatalf("floor %d after the refused header, want 5", floor)
 		}
@@ -212,6 +221,7 @@ func checkPruneOnEveryFloorAdvance(
 		if err := g.Authorize("k", 5); err != nil {
 			t.Fatalf("Authorize period 5: %v", err)
 		}
+		waitForPrunes(g)
 		for _, s := range []string{"5", "39"} {
 			if hasSlotRecord(t, store, g.key, g.slotPrefix+s) {
 				t.Errorf("slot %s survived a floor raised by Authorize", s)
@@ -271,7 +281,100 @@ func TestSlotRecordPruneFailureReported(t *testing.T) {
 	if err := g.AuthorizeHeader("k", 5, 52, []byte("body")); err != nil {
 		t.Fatalf("AuthorizeHeader slot 52: %v", err)
 	}
+	waitForPrunes(g)
 	if failed != 1 {
 		t.Fatalf("failed store writes reported: %d, want 1 (the prune)", failed)
+	}
+}
+
+// blockingPruneStore is a store whose slot record prune blocks until release
+// is closed, and counts the prunes running at once.
+type blockingPruneStore struct {
+	SharedGuardStore
+	release chan struct{}
+	started chan struct{}
+	running atomic.Int32
+	most    atomic.Int32
+	calls   atomic.Int32
+}
+
+func (s *blockingPruneStore) PruneSlotRecords(
+	ctx context.Context, _ backend.KeyHash, _ string, _ uint64,
+) (int64, error) {
+	n := s.running.Add(1)
+	defer s.running.Add(-1)
+	for {
+		m := s.most.Load()
+		if n <= m || s.most.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	s.calls.Add(1)
+	select {
+	case s.started <- struct{}{}:
+	default:
+	}
+	<-s.release
+	return 0, ctx.Err()
+}
+
+// A slow prune must not delay the signature that raised the floor, nor a
+// later one: Cardano slots are one second. The prune runs off the signing
+// path, one at a time, and Close waits for it.
+func TestSlotRecordPruneOffSigningPath(t *testing.T) {
+	t.Parallel()
+	store := &blockingPruneStore{
+		SharedGuardStore: watermark.NewMemWatermark(),
+		release:          make(chan struct{}),
+		started:          make(chan struct{}, 1),
+	}
+	g, err := newSharedGuard(store, newColdKey(t).pub, epoch, 0)
+	if err != nil {
+		t.Fatalf("newSharedGuard: %v", err)
+	}
+	g.slotsPerKESPeriod = 10
+	for i, h := range []struct{ period, slot uint64 }{{5, 52}, {6, 61}} {
+		done := make(chan error, 1)
+		go func() {
+			done <- g.AuthorizeHeader("k", h.period, h.slot, []byte("body"))
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("AuthorizeHeader %d: %v", i, err)
+			}
+		case <-time.After(250 * time.Millisecond):
+			close(store.release)
+			t.Fatalf("AuthorizeHeader %d waited on the slot record prune", i)
+		}
+	}
+	select {
+	case <-store.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the slot record prune never ran")
+	}
+	closed := make(chan struct{})
+	go func() {
+		g.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a prune was still running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(store.release)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close never returned after the prune finished")
+	}
+	if most := store.most.Load(); most != 1 {
+		t.Errorf("prunes running at once: %d, want 1", most)
+	}
+	// The floor rose twice; the second prune runs after the first, or is
+	// folded into it, never alongside it.
+	if calls := store.calls.Load(); calls < 1 || calls > 2 {
+		t.Errorf("prunes run: %d, want 1 or 2", calls)
 	}
 }
