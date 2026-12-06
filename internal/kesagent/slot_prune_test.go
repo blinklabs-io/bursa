@@ -152,3 +152,93 @@ func hasSlotRecord(
 	}
 	return errors.Is(err, watermark.ErrConflict)
 }
+
+// seedSlotRecords commits a record for each slot under the guard's prefix.
+func seedSlotRecords(
+	t *testing.T,
+	store SharedGuardStore,
+	g *sharedGuard,
+	body string,
+	slots ...string,
+) {
+	t.Helper()
+	for _, s := range slots {
+		if err := store.Commit(
+			context.Background(), g.key, g.slotPrefix+s, []byte(body),
+		); err != nil {
+			t.Fatalf("seed %s: %v", s, err)
+		}
+	}
+}
+
+// checkPruneOnEveryFloorAdvance raises the floor to period 5 (10 slots per
+// period) through calls that do not record a header, and checks the slot
+// records below slot 40 are pruned all the same: an equivocation refused
+// after the floor was raised, and a period-only Authorize.
+func checkPruneOnEveryFloorAdvance(
+	t *testing.T,
+	newStore func(t *testing.T) SharedGuardStore,
+) {
+	t.Helper()
+	t.Run("equivocation", func(t *testing.T) {
+		store := newStore(t)
+		g := openSharedGuard(t, store, newColdKey(t), epoch)
+		g.slotsPerKESPeriod = 10
+		seedSlotRecords(t, store, g, "body", "5", "39", "40")
+		seedSlotRecords(t, store, g, "first", "52")
+		if err := g.AuthorizeHeader(
+			"k", 5, 52, []byte("second"),
+		); !errors.Is(err, ErrSlotEquivocation) {
+			t.Fatalf("slot 52: want ErrSlotEquivocation, got %v", err)
+		}
+		if floor, _ := g.Floor(); floor != 5 {
+			t.Fatalf("floor %d after the refused header, want 5", floor)
+		}
+		for _, s := range []string{"5", "39"} {
+			if hasSlotRecord(t, store, g.key, g.slotPrefix+s) {
+				t.Errorf("slot %s survived a floor raised by an equivocation", s)
+			}
+		}
+		if !hasSlotRecord(t, store, g.key, g.slotPrefix+"40") {
+			t.Error("slot 40 inside the margin was pruned")
+		}
+	})
+	t.Run("authorize", func(t *testing.T) {
+		store := newStore(t)
+		g := openSharedGuard(t, store, newColdKey(t), epoch)
+		g.slotsPerKESPeriod = 10
+		seedSlotRecords(t, store, g, "body", "5", "39", "40")
+		if err := g.Authorize("k", 5); err != nil {
+			t.Fatalf("Authorize period 5: %v", err)
+		}
+		for _, s := range []string{"5", "39"} {
+			if hasSlotRecord(t, store, g.key, g.slotPrefix+s) {
+				t.Errorf("slot %s survived a floor raised by Authorize", s)
+			}
+		}
+		if !hasSlotRecord(t, store, g.key, g.slotPrefix+"40") {
+			t.Error("slot 40 inside the margin was pruned")
+		}
+	})
+}
+
+func TestSqlitePruneOnEveryFloorAdvance(t *testing.T) {
+	t.Parallel()
+	checkPruneOnEveryFloorAdvance(t, func(t *testing.T) SharedGuardStore {
+		store, err := watermark.NewSqliteWatermark(
+			filepath.Join(t.TempDir(), "wm.db"),
+		)
+		if err != nil {
+			t.Fatalf("NewSqliteWatermark: %v", err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		return store
+	})
+}
+
+func TestPostgresPruneOnEveryFloorAdvance(t *testing.T) {
+	t.Parallel()
+	checkPruneOnEveryFloorAdvance(t, func(t *testing.T) SharedGuardStore {
+		return testPGStore(t)
+	})
+}

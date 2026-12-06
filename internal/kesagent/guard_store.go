@@ -159,6 +159,7 @@ func (g *sharedGuard) Close() {}
 func (g *sharedGuard) Authorize(_ string, period uint64) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	defer g.pruneSlotRecordsLocked()
 	ctx, cancel := context.WithTimeout(context.Background(), sharedGuardTimeout)
 	defer cancel()
 	return g.raiseFloorLocked(ctx, period)
@@ -177,6 +178,9 @@ func (g *sharedGuard) AuthorizeHeader(
 ) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// Every exit, refusals included: the floor can rise before the slot
+	// record is refused.
+	defer g.pruneSlotRecordsLocked()
 	if g.set && period < g.floor {
 		return fmt.Errorf(
 			"%w: period %d < floor %d",
@@ -227,13 +231,13 @@ func (g *sharedGuard) AuthorizeHeader(
 	if !g.slotSet || slot > g.slot {
 		g.slot, g.slotSet = slot, true
 	}
-	g.pruneSlotRecordsLocked()
 	return nil
 }
 
 // pruneSlotRecordsLocked deletes the slot records more than one KES period
-// below the floor, once per floor value. Housekeeping: a failure leaves the
-// records for the next floor and never fails the signature. Caller holds g.mu.
+// below the floor, once per floor value, whichever call raised the floor.
+// Housekeeping: a failure leaves the records for the next floor and never
+// fails the signature. Caller holds g.mu.
 func (g *sharedGuard) pruneSlotRecordsLocked() {
 	pruner, ok := g.store.(watermark.SlotPruner)
 	if !ok || g.slotsPerKESPeriod == 0 || !g.set || g.floor < 2 {
