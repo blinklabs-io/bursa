@@ -62,6 +62,10 @@ type KeyStore interface {
 		pool, network string,
 		kesVKey, opcert []byte,
 	) (uint64, error)
+	// Drop deletes the profile's installed record when installed is set and
+	// its staged record when staged is set, in one step. A record that is
+	// not there is not an error.
+	Drop(ctx context.Context, pool, network string, installed, staged bool) error
 }
 
 // SealedKey is one stored KES key: its verification key, the KES period

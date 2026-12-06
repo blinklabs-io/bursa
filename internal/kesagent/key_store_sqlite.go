@@ -230,3 +230,20 @@ func (s *SqliteKeyStore) Install(
 	committed = true
 	return toUint64("generation", generation)
 }
+
+// Drop deletes the profile's installed and/or staged record.
+func (s *SqliteKeyStore) Drop(
+	ctx context.Context,
+	pool, network string,
+	installed, staged bool,
+) error {
+	if _, err := s.db.ExecContext(ctx, `
+		DELETE FROM kes_agent_key
+		WHERE pool_key = ? AND network = ?
+		  AND ((state = 'installed' AND ?) OR (state = 'staged' AND ?))`,
+		pool, network, installed, staged,
+	); err != nil {
+		return fmt.Errorf("kesagent: drop KES key: %w", err)
+	}
+	return nil
+}

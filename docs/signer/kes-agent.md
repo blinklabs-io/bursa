@@ -485,10 +485,13 @@ when set).
   signs for that profile, and the error names why (for example, an identity
   the key was not sealed to). A replica that misses an install keeps signing
   with its previous key until its next poll.
-- `drop-key` stays local: it wipes this replica's copy and leaves the stored
-  records alone. The replica does not reload the dropped key until a new key
-  is installed or it restarts. With SQLite the installed key stays in the
-  file, so the agent loads it again at the next start.
+- `drop-key` removes the key from the shared key store as well as this
+  replica's memory: `active` deletes the installed record, `staged` the
+  staged one, `all` both. The other replicas stop serving the key, and stop
+  reporting a staged key the store no longer holds, at their next poll; a
+  restart does not load it again. If the store cannot be
+  reached the local key is wiped, the command reports the error, and it can be
+  repeated.
 
 The stored key is sealed at the period it was generated at and is not
 re-sealed as it evolves. It is at rest in the database (for SQLite, the
