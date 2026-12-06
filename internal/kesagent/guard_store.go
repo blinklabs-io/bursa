@@ -61,6 +61,12 @@ type SharedGuardStore interface {
 // profile lock on the signing path, so a hung database must not hold it.
 const sharedGuardTimeout = 5 * time.Second
 
+// slotPruneTimeout bounds the slot record prune. It runs under the profile
+// lock on the signing path, once per floor value, so a signature waits at
+// most this long for it; an index seek keeps a healthy store well inside it.
+// A prune cut short leaves its records to the prune of the next floor.
+const slotPruneTimeout = time.Second
+
 // sharedGuard is a profile's guard in a SharedGuardStore. The record key is
 // the hash of the pool's cold verification key; scopes carry the profile's
 // network (its genesis system start and network magic), because one cold key may serve several
@@ -251,7 +257,7 @@ func (g *sharedGuard) pruneSlotRecordsLocked() {
 		return
 	}
 	below := (g.floor - 1) * g.slotsPerKESPeriod
-	ctx, cancel := context.WithTimeout(context.Background(), sharedGuardTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), slotPruneTimeout)
 	defer cancel()
 	// timedWrite reports a failure to onWrite, which counts it as a guard
 	// store error.
