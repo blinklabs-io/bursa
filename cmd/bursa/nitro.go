@@ -139,7 +139,7 @@ func nitroEnclaveCommand() *cobra.Command {
 	command.Flags().
 		StringVar(&signerAuthorityFile, "signer-authority-file", "", "hex Ed25519 public key authorized to submit signing requests")
 	command.Flags().
-		StringArrayVar(&profiles, "profile", nil, "serve this profile, repeatable; each profile has its own counter state under the one key, and requests without a profile are refused (without --profile, the enclave serves only unprofiled requests)")
+		StringArrayVar(&profiles, "profile", nil, "serve this profile, repeatable, at most 8, names of 1 to 32 letters, digits and ._@-; each profile has its own counter state under the one key, requests without a profile are refused, and a sealed state holding the unprofiled scope or another profile is refused (without --profile, the enclave serves only unprofiled requests)")
 	_ = command.MarkFlagRequired("provision-authority-file")
 	_ = command.MarkFlagRequired("signer-authority-file")
 	return command
