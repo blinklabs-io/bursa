@@ -57,8 +57,8 @@ func checkSlotRecordsPruned(t *testing.T, store SharedGuardStore) {
 	}
 
 	has := func(k backend.KeyHash, p, s string) bool {
-		err := store.Check(ctx, k, p+s, []byte("other"))
-		return errors.Is(err, watermark.ErrConflict)
+		t.Helper()
+		return hasSlotRecord(t, store, k, p+s)
 	}
 	for _, s := range old {
 		if has(key, prefix, s) {
@@ -134,4 +134,21 @@ func TestMemSlotRecordsNotPruned(t *testing.T) {
 	) {
 		t.Fatalf("slot 5 record of a store without pruning: got %v", err)
 	}
+}
+
+// hasSlotRecord reports whether store still holds a record for scope: a
+// divergent body is refused (ErrConflict) only where a record remains. Any
+// other error fails the test rather than reading as a deletion.
+func hasSlotRecord(
+	t *testing.T,
+	store SharedGuardStore,
+	k backend.KeyHash,
+	scope string,
+) bool {
+	t.Helper()
+	err := store.Check(context.Background(), k, scope, []byte("other"))
+	if err != nil && !errors.Is(err, watermark.ErrConflict) {
+		t.Fatalf("check %s: %v", scope, err)
+	}
+	return errors.Is(err, watermark.ErrConflict)
 }

@@ -16,6 +16,7 @@ package watermark
 
 import (
 	"context"
+	"errors"
 	"math"
 	"path/filepath"
 	"testing"
@@ -66,7 +67,12 @@ func runPruneSlotRecords(
 	// A divergent body is refused where the record remains, and accepted
 	// where it was deleted: Check reports ErrConflict only for a kept record.
 	kept := func(k backend.KeyHash, p, s string) bool {
-		return wm.Check(ctx, k, p+s, []byte("other")) == ErrConflict
+		t.Helper()
+		err := wm.Check(ctx, k, p+s, []byte("other"))
+		if err != nil && !errors.Is(err, ErrConflict) {
+			t.Fatalf("check %s%s: %v", p, s, err)
+		}
+		return errors.Is(err, ErrConflict)
 	}
 	for _, s := range []string{"5", "9", "10", "39"} {
 		if kept(key, prefix, s) {
