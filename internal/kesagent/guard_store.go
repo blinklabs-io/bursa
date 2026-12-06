@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"sync"
 	"time"
@@ -60,6 +61,12 @@ type SharedGuardStore interface {
 // profile lock on the signing path, so a hung database must not hold it.
 const sharedGuardTimeout = 5 * time.Second
 
+// slotPruneTimeout bounds the slot record prune. It runs under the profile
+// lock on the signing path, once per floor value, so a signature waits at
+// most this long for it; an index seek keeps a healthy store well inside it.
+// A prune cut short leaves its records to the prune of the next floor.
+const slotPruneTimeout = time.Second
+
 // sharedGuard is a profile's guard in a SharedGuardStore. The record key is
 // the hash of the pool's cold verification key; scopes carry the profile's
 // network (its genesis system start and network magic), because one cold key may serve several
@@ -73,6 +80,10 @@ const sharedGuardTimeout = 5 * time.Second
 //     the first header body recorded for a slot wins on every replica, an
 //     identical body passes again (a retry), and a different body is refused
 //     as ErrSlotEquivocation.
+//   - A slot record is only read while a header for its slot could still pass
+//     the period floor, so when the floor rises the records of slots more
+//     than one KES period below it are deleted, if the store implements
+//     watermark.SlotPruner and slotsPerKESPeriod is set.
 //   - Refusing a slot older than the last one signed is per replica: the
 //     replica's own last signed slot, held in memory, as an extra check.
 type sharedGuard struct {
@@ -86,12 +97,23 @@ type sharedGuard struct {
 	// the write.
 	onWrite func(d time.Duration, failed bool)
 
+	// slotsPerKESPeriod, when set before the guard is used, lets the guard
+	// prune slot records a floor can no longer reach. The agent only signs a
+	// header whose slot lies in the requested period, so a slot below the
+	// floor's first slot is refused as ErrPeriodRollback before its record is
+	// read.
+	slotsPerKESPeriod uint64
+
 	mu      sync.Mutex
 	floor   uint64
 	set     bool
 	slot    uint64
 	slotSet bool
 	fresh   bool
+
+	// prunedFloor is the floor the last prune attempt ran for.
+	prunedFloor    uint64
+	prunedFloorSet bool
 }
 
 // newSharedGuard opens the guard of the profile for coldVKey on the network
@@ -143,6 +165,7 @@ func (g *sharedGuard) Close() {}
 func (g *sharedGuard) Authorize(_ string, period uint64) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	defer g.pruneSlotRecordsLocked()
 	ctx, cancel := context.WithTimeout(context.Background(), sharedGuardTimeout)
 	defer cancel()
 	return g.raiseFloorLocked(ctx, period)
@@ -161,6 +184,9 @@ func (g *sharedGuard) AuthorizeHeader(
 ) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// Every exit, refusals included: the floor can rise before the slot
+	// record is refused.
+	defer g.pruneSlotRecordsLocked()
 	if g.set && period < g.floor {
 		return fmt.Errorf(
 			"%w: period %d < floor %d",
@@ -212,6 +238,33 @@ func (g *sharedGuard) AuthorizeHeader(
 		g.slot, g.slotSet = slot, true
 	}
 	return nil
+}
+
+// pruneSlotRecordsLocked deletes the slot records more than one KES period
+// below the floor, once per floor value, whichever call raised the floor.
+// Housekeeping: a failure leaves the records for the next floor and never
+// fails the signature. Caller holds g.mu.
+func (g *sharedGuard) pruneSlotRecordsLocked() {
+	pruner, ok := g.store.(watermark.SlotPruner)
+	if !ok || g.slotsPerKESPeriod == 0 || !g.set || g.floor < 2 {
+		return
+	}
+	if g.prunedFloorSet && g.prunedFloor >= g.floor {
+		return
+	}
+	g.prunedFloor, g.prunedFloorSet = g.floor, true
+	if (g.floor - 1) > math.MaxUint64/g.slotsPerKESPeriod {
+		return
+	}
+	below := (g.floor - 1) * g.slotsPerKESPeriod
+	ctx, cancel := context.WithTimeout(context.Background(), slotPruneTimeout)
+	defer cancel()
+	// timedWrite reports a failure to onWrite, which counts it as a guard
+	// store error.
+	_ = g.timedWrite(func() error {
+		_, err := pruner.PruneSlotRecords(ctx, g.key, g.slotPrefix, below)
+		return err
+	})
 }
 
 // raiseFloorLocked raises the shared floor to period. On a refusal it reloads
