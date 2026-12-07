@@ -555,19 +555,26 @@ bursa confidential-space import \
 
 The import runs in three steps.
 
-1. The challenge. `POST /v1/import/challenge` makes a one-use X25519 key pair
-   and a fresh 32-byte challenge, and returns the public key with an attestation
-   token whose nonces are `hex(challenge)` and `hex(SHA-256(public key))`.
+1. The challenge. `POST /v1/import/challenge` makes a one-use X25519 key pair,
+   a one-use ML-KEM-768 key pair and a fresh 32-byte challenge, and returns both
+   public keys (`public_key`, `kem_public_key`) with an attestation token whose
+   nonces are `hex(challenge)` and `hex(SHA-256(len-prefixed X25519 public key
+   and ML-KEM encapsulation key))`.
 2. The client check. The client verifies the token with the signer's
    Confidential Space verifier: Google's signature, the audience, the image
    digest, the production image (`disabled-since-boot`, secure boot, a stable
    image), and that the token carries both nonces. It builds nothing, and sends
    nothing, if any check fails.
 3. The request. The client seals the key and the profile list to the workload's
-   key with X25519, HKDF-SHA-256 and XChaCha20-Poly1305, the construction of the
-   Armory provisioning channel. The HKDF salt and the AEAD additional data are a
-   binding over the protocol version, the route, the challenge, the token nonce,
-   both X25519 public keys, the KMS key name and the sorted profile names. The
+   keys with a hybrid X25519 and ML-KEM-768 exchange, HKDF-SHA-256 and
+   XChaCha20-Poly1305. It encapsulates to the workload's ML-KEM key and sends the
+   ciphertext as `kem_ciphertext`; a request without it is refused. The HKDF
+   input is the X25519 shared secret followed by the ML-KEM shared secret, so a
+   recording of the exchange stays sealed unless both X25519 and ML-KEM-768 are
+   broken. The HKDF salt and the AEAD additional data are a binding over the
+   protocol version, the route, the challenge, the token nonce, both X25519
+   public keys, the ML-KEM encapsulation key and ciphertext, the KMS key name and
+   the sorted profile names. The
    authority signs, with Ed25519, a digest of that binding and the SHA-256 of the
    ciphertext, as Nitro provisioning signs its binding.
 
