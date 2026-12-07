@@ -219,6 +219,7 @@ type IdentityProofResponse struct {
 	Version             string `json:"version"`
 	PublicKey           []byte `json:"public_key"`
 	EncryptionPublicKey []byte `json:"encryption_public_key"`
+	KEMPublicKey        []byte `json:"kem_public_key"`
 	Attestation         []byte `json:"attestation"`
 }
 
@@ -1361,15 +1362,26 @@ func (s *Service) identityProof(
 		return IdentityProofResponse{}, errDevice
 	}
 	encryptionPublicKey := privateKey.PublicKey().Bytes()
+	kemPrivate, err := deriveAdminKEM(
+		s.challengeKey,
+		req.Route,
+		req.Challenge,
+		req.HostPublicKey,
+	)
+	if err != nil {
+		return IdentityProofResponse{}, errDevice
+	}
+	kemPublicKey := kemPrivate.EncapsulationKey().Bytes()
 
 	resp := IdentityProofResponse{
 		Version:             Protocol,
 		PublicKey:           pub,
 		EncryptionPublicKey: encryptionPublicKey,
+		KEMPublicKey:        kemPublicKey,
 	}
 	resp.Attestation, err = s.chip.SignEd25519(
 		profile.IdentityKeyID,
-		IdentityBinding(req, pub, encryptionPublicKey),
+		IdentityBinding(req, pub, encryptionPublicKey, kemPublicKey),
 	)
 	if err != nil {
 		s.logf("sign identity proof: %v", err)
