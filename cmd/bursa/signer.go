@@ -208,8 +208,9 @@ resolve to a single caller identity fed to the signer.callers ACL):
                       Caller is derived from the verified client certificate
                       (first URI SAN, else first DNS SAN, else CN). Requires
                       server TLS. Takes precedence over the other modes.
-  Request signing     signer.authorized_keys (caller + ed25519_pubkey_hex). The
-                      client signs METHOD|PATH|sha256(body)|timestamp|nonce and
+  Request signing     signer.authorized_keys (caller + algorithm ed25519|mldsa65
+                      + public_key_hex). The client signs
+                      METHOD|PATH|sha256(body)|timestamp|nonce and
                       sends X-Bursa-{Signature,Timestamp,Nonce,Key}. Rejected
                       outside signer.request_sign_skew_seconds (default 60) or on
                       a reused (key,nonce). Caller is the named key.
@@ -455,7 +456,11 @@ key.`,
 					cfg.Signer.RequestSignSkewSeconds,
 				) * time.Second
 				srv.SetRequestSigningAuthenticator(
-					api.NewRequestSigningAuthenticator(authorizedKeys, skew),
+					api.NewRequestSigningAuthenticator(
+						nil,
+						skew,
+						api.WithVerifiers(authorizedKeys),
+					),
 				)
 			}
 

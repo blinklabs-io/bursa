@@ -31,9 +31,10 @@ machine callers, tried in precedence order **mTLS > request-signing > JWT**:
   transport-level identity that a captured bearer token cannot override. With
   `require_client_cert` every connection must present a verified cert.
 - **Authorized-keys request signing** (`authorized_keys`) has each caller sign
-  `METHOD|PATH|sha256(body)|timestamp|nonce` with an Ed25519 key. The signature
-  covers the body, and a timestamp window (`request_sign_skew_seconds`) plus a
-  nonce replay cache stop capture-and-replay. No long-lived bearer secret is sent
+  `METHOD|PATH|sha256(body)|timestamp|nonce` with an Ed25519 or ML-DSA-65
+  (post-quantum) key chosen per caller. The signature covers the body, and a
+  timestamp window (`request_sign_skew_seconds`) plus a nonce replay cache stop
+  capture-and-replay. No long-lived bearer secret is sent
   on the wire.
 - **JWT bearer** remains available for IdP-issued tokens (`iss`/`aud` enforced).
 

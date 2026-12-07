@@ -225,12 +225,17 @@ type SignerConfig struct {
 	PolicyHookTimeoutMs uint   `yaml:"policy_hook_timeout_ms"      envconfig:"SIGNER_POLICY_HOOK_TIMEOUT_MS"`
 }
 
-// SignerAuthorizedKeyConfig registers an Ed25519 public key that may
-// authenticate via the authorized-keys request-signing scheme. Caller is the
-// identity fed to the CallerACL; Ed25519PubkeyHex is the hex-encoded 32-byte
-// public key that must verify the request signature.
+// SignerAuthorizedKeyConfig registers a public key that may authenticate via
+// the authorized-keys request-signing scheme. Caller is the identity fed to the
+// CallerACL. Algorithm selects the signature scheme: "ed25519" (the default
+// when empty) or "mldsa65" (ML-DSA-65, FIPS 204). PublicKeyHex is the
+// hex-encoded packed public key; for ed25519 the legacy Ed25519PubkeyHex field
+// (32-byte key) may be used instead. Exactly one key field must be set, and
+// Ed25519PubkeyHex is only valid with the ed25519 algorithm.
 type SignerAuthorizedKeyConfig struct {
 	Caller           string `yaml:"caller"`
+	Algorithm        string `yaml:"algorithm"`
+	PublicKeyHex     string `yaml:"public_key_hex"`
 	Ed25519PubkeyHex string `yaml:"ed25519_pubkey_hex"`
 }
 
