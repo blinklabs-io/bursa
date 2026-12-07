@@ -15,6 +15,7 @@
 package main
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -317,7 +318,7 @@ func TestKesAgentKeySealer(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			sealer, poll, err := kesAgentKeySealer(tc.in)
+			sealer, poll, err := kesAgentKeySealer(tc.in, slog.Default())
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)

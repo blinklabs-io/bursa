@@ -459,7 +459,7 @@ kes_agent:
   store:
     type: "postgres"
     dsn_env: "KESAGENT_PG_DSN"
-    age_recipients: ["age1..."]             # seal staged keys to these
+    age_recipients: ["age1pq1..."]          # seal staged keys to these
     age_identity_file: "/etc/bursa/age.txt" # unseal installed keys with these
     key_poll_interval: "10s"                # optional, default 10s
 ```
@@ -468,6 +468,11 @@ The same settings work with the SQLite store; use `type: "sqlite"` and `path`
 in place of `dsn_env`. With SQLite the agent is the only reader: it seals to
 `age_recipients`, restarts load the key with `age_identity_file`, and
 `key_poll_interval` only matters if something else changes the file.
+
+Use post-quantum hybrid `age1pq1...` recipients. Classical X25519 `age1...`
+recipients are still accepted, and the agent logs a warning naming each one at
+startup: a key sealed to one can be decrypted later by an adversary who keeps
+the ciphertext and can break X25519.
 
 `age_recipients` and `age_identity_file` are set together and only with
 `type: postgres` or `type: sqlite`. Like other secret key files, `age_identity_file` is refused

@@ -16,7 +16,6 @@ package cli
 
 import (
 	"errors"
-	"fmt"
 	"os"
 
 	"github.com/blinklabs-io/bursa"
@@ -61,7 +60,9 @@ func RunKeyDecrypt(inFile, outFile, passphrase string) error {
 		return err
 	}
 	if outFile == stdoutDestination {
-		fmt.Print(string(dec))
+		if err := printStdout(string(dec)); err != nil {
+			return err
+		}
 		return nil
 	}
 	return writeSecretFileAtomic(outFile, dec)

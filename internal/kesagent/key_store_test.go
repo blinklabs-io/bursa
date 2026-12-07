@@ -187,7 +187,7 @@ func testSealer(t *testing.T) *KeySealer {
 	if err := os.WriteFile(path, []byte(id.String()+"\n"), 0o600); err != nil {
 		t.Fatalf("write identity: %v", err)
 	}
-	s, err := NewKeySealer([]string{id.Recipient().String()}, path)
+	s, err := NewKeySealer([]string{id.Recipient().String()}, path, nil)
 	if err != nil {
 		t.Fatalf("NewKeySealer: %v", err)
 	}
@@ -697,17 +697,17 @@ func TestSealerRefusesMismatchedRecord(t *testing.T) {
 
 func TestNewKeySealerRequiresBoth(t *testing.T) {
 	t.Parallel()
-	if _, err := NewKeySealer(nil, "x"); err == nil {
+	if _, err := NewKeySealer(nil, "x", nil); err == nil {
 		t.Fatal("no recipients accepted")
 	}
 	id, err := age.GenerateX25519Identity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewKeySealer([]string{id.Recipient().String()}, ""); err == nil {
+	if _, err := NewKeySealer([]string{id.Recipient().String()}, "", nil); err == nil {
 		t.Fatal("no identity file accepted")
 	}
-	if _, err := NewKeySealer([]string{"not-a-recipient"}, "x"); err == nil {
+	if _, err := NewKeySealer([]string{"not-a-recipient"}, "x", nil); err == nil {
 		t.Fatal("bad recipient accepted")
 	}
 }
@@ -727,7 +727,7 @@ func TestStageRefusesKeyOwnIdentityCannotOpen(t *testing.T) {
 	if err := os.WriteFile(path, []byte(own.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewKeySealer([]string{elsewhere.Recipient().String()}, path)
+	s, err := NewKeySealer([]string{elsewhere.Recipient().String()}, path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -937,7 +937,7 @@ func TestNewKeySealerRefusesASharedIdentityFile(t *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewKeySealer([]string{id.Recipient().String()}, path); err == nil {
+	if _, err := NewKeySealer([]string{id.Recipient().String()}, path, nil); err == nil {
 		t.Fatal("NewKeySealer accepted an identity file readable by others")
 	}
 }
@@ -968,5 +968,93 @@ func TestInstallOfAnInstalledKeyClearsStaged(t *testing.T) {
 	p.mu.Unlock()
 	if staged != nil {
 		t.Fatal("A kept its staged key after the install")
+	}
+}
+
+// sealerFor returns a sealer sealing to recipient and opening with the
+// identity written to a fresh file.
+func sealerFor(
+	t *testing.T,
+	recipient, identity string,
+	logger *slog.Logger,
+) *KeySealer {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "age-identity.txt")
+	if err := os.WriteFile(path, []byte(identity+"\n"), 0o600); err != nil {
+		t.Fatalf("write identity: %v", err)
+	}
+	s, err := NewKeySealer([]string{recipient}, path, logger)
+	if err != nil {
+		t.Fatalf("NewKeySealer: %v", err)
+	}
+	return s
+}
+
+func TestKeySealerHybridRecipientRoundTrip(t *testing.T) {
+	t.Parallel()
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	s := sealerFor(t, id.Recipient().String(), id.String(),
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	if logs.Len() != 0 {
+		t.Fatalf("hybrid recipient logged: %s", logs.String())
+	}
+	sk, vkey, err := kes.KeyGen(kes.CardanoKesDepth, bytes.Repeat([]byte{7}, kes.SeedSize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := s.seal(sk.Depth, 0, vkey, sk.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := s.unseal(SealedKey{KESVKey: vkey, Depth: sk.Depth, Sealed: sealed})
+	if err != nil {
+		t.Fatalf("unseal: %v", err)
+	}
+	defer buf.Close() //nolint:errcheck // test
+	if !bytes.Equal(buf.Bytes(), sk.Data) {
+		t.Fatal("unsealed key differs")
+	}
+}
+
+func TestNewKeySealerWarnsOnClassicalRecipient(t *testing.T) {
+	t.Parallel()
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	_ = sealerFor(t, id.Recipient().String(), id.String(),
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	out := logs.String()
+	if !strings.Contains(out, "level=WARN") ||
+		!strings.Contains(out, id.Recipient().String()) {
+		t.Fatalf("no warning naming the classical recipient: %q", out)
+	}
+}
+
+func TestNewKeySealerIgnoresRecipientComments(t *testing.T) {
+	t.Parallel()
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "age-identity.txt")
+	if err := os.WriteFile(path, []byte(id.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	if _, err := NewKeySealer(
+		[]string{"# backup key", id.Recipient().String()},
+		path,
+		slog.New(slog.NewTextHandler(&logs, nil)),
+	); err != nil {
+		t.Fatalf("NewKeySealer: %v", err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("comment entry reported as a recipient: %s", logs.String())
 	}
 }

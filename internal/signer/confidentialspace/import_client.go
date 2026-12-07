@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -40,7 +41,8 @@ import (
 )
 
 // maxImportResponse bounds a challenge response: an attestation token of at
-// most maxTokenSize, which JSON carries base64-encoded, and a few small fields.
+// most maxTokenSize, which JSON carries base64-encoded, the ML-KEM-768
+// encapsulation key (1,580 bytes in base64) and a few small fields.
 const maxImportResponse = (maxTokenSize+2)/3*4 + 4<<10
 
 // ImportParams is what the operator seals to the workload.
@@ -83,6 +85,7 @@ func VerifyImportChallenge(
 	if ch.Version != ImportProtocol ||
 		len(ch.Challenge) != importChallengeSize ||
 		len(ch.PublicKey) != curve25519.PointSize ||
+		len(ch.KEMPublicKey) != mlkem.EncapsulationKeySize768 ||
 		len(ch.Attestation) == 0 {
 		return errors.New("import challenge is malformed")
 	}
@@ -90,7 +93,7 @@ func VerifyImportChallenge(
 		return fmt.Errorf("attestation does not cover the challenge: %w", err)
 	}
 	if err := verifier.Verify(
-		ctx, ch.Attestation, tokenNonceOf(ch.PublicKey),
+		ctx, ch.Attestation, tokenNonceOf(ch.PublicKey, ch.KEMPublicKey),
 	); err != nil {
 		return fmt.Errorf(
 			"attestation does not cover the workload's channel key: %w", err,
@@ -200,15 +203,22 @@ func buildImportRequest(
 		return ImportRequest{}, errors.New("workload channel key is invalid")
 	}
 	defer wipe(shared)
+	kemKey, err := mlkem.NewEncapsulationKey768(ch.KEMPublicKey)
+	if err != nil {
+		return ImportRequest{}, errors.New("workload KEM key is invalid")
+	}
+	kemShared, kemCiphertext := kemKey.Encapsulate()
+	defer wipe(kemShared)
 	bind := importBinding
 	if multi {
 		bind = importBindingKeys
 	}
 	binding := bind(
-		route, ch.Challenge, tokenNonceOf(ch.PublicKey), ch.PublicKey,
-		clientKey, p.KMSKey, names,
+		route, ch.Challenge, tokenNonceOf(ch.PublicKey, ch.KEMPublicKey),
+		ch.PublicKey, clientKey, ch.KEMPublicKey, kemCiphertext,
+		p.KMSKey, names,
 	)
-	key, err := importChannelKey(shared, binding)
+	key, err := importChannelKey(shared, kemShared, binding)
 	if err != nil {
 		return ImportRequest{}, err
 	}
@@ -227,6 +237,7 @@ func buildImportRequest(
 		Challenge:       bytes.Clone(ch.Challenge),
 		Profiles:        names,
 		ClientPublicKey: clientKey,
+		KEMCiphertext:   kemCiphertext,
 		Nonce:           nonce,
 		Ciphertext:      ciphertext,
 		Authorization: ed25519.Sign(

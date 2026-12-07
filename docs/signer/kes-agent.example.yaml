@@ -88,7 +88,7 @@ kes_agent:
   #   # and so can database backups. The key is not re-sealed as it evolves, so
   #   # the stored copy has no KES forward security. The identity file must not
   #   # be readable by group or other users.
-  #   age_recipients: ["age1..."]
+  #   age_recipients: ["age1pq1..."]
   #   age_identity_file: "/etc/bursa/kes-agent-age.txt"
   #   key_poll_interval: "10s"  # how often to look for a newly installed key
   #
@@ -102,7 +102,7 @@ kes_agent:
   # store:
   #   type: "sqlite"
   #   path: "/var/lib/bursa/kes-agent/agent.db"
-  #   age_recipients: ["age1..."]
+  #   age_recipients: ["age1pq1..."]
   #   age_identity_file: "/etc/bursa/kes-agent-age.txt"
 
   # Several pools, on one network or several, can be served by one agent in
