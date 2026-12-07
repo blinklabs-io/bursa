@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -120,49 +121,70 @@ func TestKMSProxyHTTPClientIgnoresEnvironmentProxy(t *testing.T) {
 	require.Nil(t, proxy)
 }
 
-func dialKMSClientTLS(
+// getThroughKMSClientTransport sends one request through a clone of the
+// production KMS transport, with only the vsock dialer replaced by a TCP dial to
+// a local TLS 1.3 server that offers serverCurves.
+func getThroughKMSClientTransport(
 	t *testing.T,
 	serverCurves []tls.CurveID,
-) (*tls.ConnectionState, error) {
+) (*http.Response, error) {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(
 		func(http.ResponseWriter, *http.Request) {},
 	))
+	srv.EnableHTTP2 = true
 	srv.TLS = &tls.Config{
 		MinVersion:       tls.VersionTLS13,
 		CurvePreferences: serverCurves,
 	}
 	srv.StartTLS()
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	client := NewKMSProxyHTTPClient(DefaultKMSProxyPort)
 	transport, ok := client.Transport.(*http.Transport)
 	require.True(t, ok)
 	require.NotNil(t, transport.TLSClientConfig)
-	cfg := transport.TLSClientConfig.Clone()
+	transport = transport.Clone()
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
-	cfg.RootCAs = pool
+	transport.TLSClientConfig.RootCAs = pool
+	addr := srv.Listener.Addr().String()
+	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "tcp", addr)
+	}
+	client.Transport = transport
 
-	conn, err := tls.Dial("tcp", srv.Listener.Addr().String(), cfg)
+	request, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"https://example.com/",
+		nil,
+	)
+	require.NoError(t, err)
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close() //nolint:errcheck // test connection
-	state := conn.ConnectionState()
-	return &state, nil
+	t.Cleanup(func() { _ = response.Body.Close() })
+	return response, nil
 }
 
 func TestKMSProxyHTTPClientRequiresHybridPQTLS(t *testing.T) {
 	t.Parallel()
-	state, err := dialKMSClientTLS(t, []tls.CurveID{tls.X25519MLKEM768})
+	response, err := getThroughKMSClientTransport(
+		t,
+		[]tls.CurveID{tls.X25519MLKEM768},
+	)
 	require.NoError(t, err)
-	require.Equal(t, uint16(tls.VersionTLS13), state.Version)
-	require.Equal(t, tls.X25519MLKEM768, state.CurveID)
+	require.NotNil(t, response.TLS)
+	require.Equal(t, uint16(tls.VersionTLS13), response.TLS.Version)
+	require.Equal(t, tls.X25519MLKEM768, response.TLS.CurveID)
+	require.Equal(t, 2, response.ProtoMajor)
 }
 
 func TestKMSProxyHTTPClientRejectsClassicalOnlyTLS(t *testing.T) {
 	t.Parallel()
-	_, err := dialKMSClientTLS(t, []tls.CurveID{tls.X25519})
+	_, err := getThroughKMSClientTransport(t, []tls.CurveID{tls.X25519})
 	require.Error(t, err)
 }
