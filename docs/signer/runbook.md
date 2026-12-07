@@ -83,20 +83,32 @@ a `signer.callers[].subject` to scope keys per client identity.
 
 ### Authorized-keys request signing
 
-`signer.authorized_keys` registers Ed25519 public keys allowed to authenticate
-by signing each request. Each entry is `{caller, ed25519_pubkey_hex}` (the
-pubkey is the hex-encoded 32 bytes). The client signs the canonical string
+`signer.authorized_keys` registers public keys allowed to authenticate by
+signing each request. Each entry is `{caller, algorithm, public_key_hex}`:
+
+| `algorithm` | Key (`public_key_hex`) | Signature |
+|-------------|------------------------|-----------|
+| `ed25519` (default when omitted) | hex of the 32-byte public key | 64 bytes |
+| `mldsa65` (ML-DSA-65, FIPS 204, post-quantum) | hex of the 1952-byte packed public key | 3309 bytes |
+
+For `ed25519` the legacy `ed25519_pubkey_hex` field is still accepted in place
+of `public_key_hex`; set only one. `ed25519_pubkey_hex` is rejected with
+`mldsa65`. An unknown algorithm or a key of the wrong size or encoding fails
+boot, naming the field. ML-DSA-65 signatures use an empty context string.
+Each caller is bound to its registered algorithm, and the signature header
+length is checked against it before the request body is read. The client signs
+the canonical string
 
 ```
 METHOD | PATH | HEX(SHA-256(body)) | TIMESTAMP | NONCE
 ```
 
-(fields joined by a literal `|`) with its Ed25519 private key and sends:
+(fields joined by a literal `|`) with its private key and sends:
 
 | Header | Value |
 |--------|-------|
 | `X-Bursa-Key` | the `caller` naming the authorized key |
-| `X-Bursa-Signature` | lower-case hex of the 64-byte Ed25519 signature |
+| `X-Bursa-Signature` | lower-case hex of the detached signature (64 bytes Ed25519, 3309 bytes ML-DSA-65) |
 | `X-Bursa-Timestamp` | Unix seconds (decimal) used in the canonical string |
 | `X-Bursa-Nonce` | a client-unique value per request |
 

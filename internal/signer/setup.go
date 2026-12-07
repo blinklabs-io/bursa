@@ -17,7 +17,6 @@ package signer
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -33,6 +32,7 @@ import (
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	"github.com/blinklabs-io/bursa/internal/signer/confidentialspace"
 	"github.com/blinklabs-io/bursa/internal/signer/policy"
+	"github.com/blinklabs-io/bursa/internal/signer/signkey"
 	"github.com/blinklabs-io/bursa/internal/signer/watermark"
 	sops "github.com/blinklabs-io/bursa/internal/sops"
 )
@@ -435,16 +435,17 @@ func buildKESAgentPins(
 }
 
 // BuildAuthorizedKeys parses the configured authorized-keys request-signing
-// registrations into caller -> Ed25519 public key. Returns nil when none are
-// configured. Each entry must have a non-empty caller (unique) and a hex
-// 32-byte Ed25519 public key.
+// registrations into caller -> verifier. Returns nil when none are configured.
+// Each entry must have a non-empty caller (unique), an algorithm of "ed25519"
+// (default when empty) or "mldsa65", and exactly one hex public key of the
+// size that algorithm requires. Any invalid entry is an error.
 func BuildAuthorizedKeys(
 	keys []config.SignerAuthorizedKeyConfig,
-) (map[string]ed25519.PublicKey, error) {
+) (map[string]signkey.Verifier, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
-	out := make(map[string]ed25519.PublicKey, len(keys))
+	out := make(map[string]signkey.Verifier, len(keys))
 	for _, k := range keys {
 		if k.Caller == "" {
 			return nil, errors.New(
@@ -457,25 +458,75 @@ func BuildAuthorizedKeys(
 				k.Caller,
 			)
 		}
-		raw, err := hex.DecodeString(k.Ed25519PubkeyHex)
+		v, err := buildAuthorizedKey(k)
 		if err != nil {
-			return nil, fmt.Errorf(
-				"authorized key %q: invalid ed25519_pubkey_hex: %w",
-				k.Caller,
-				err,
-			)
+			return nil, err
 		}
-		if len(raw) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf(
-				"authorized key %q: ed25519_pubkey_hex must be %d bytes, got %d",
-				k.Caller,
-				ed25519.PublicKeySize,
-				len(raw),
-			)
-		}
-		out[k.Caller] = ed25519.PublicKey(raw)
+		out[k.Caller] = v
 	}
 	return out, nil
+}
+
+func buildAuthorizedKey(
+	k config.SignerAuthorizedKeyConfig,
+) (signkey.Verifier, error) {
+	algorithm := k.Algorithm
+	if algorithm == "" {
+		algorithm = signkey.AlgorithmEd25519
+	}
+	hexKey, field := k.PublicKeyHex, "public_key_hex"
+	switch algorithm {
+	case signkey.AlgorithmEd25519:
+		if k.PublicKeyHex != "" && k.Ed25519PubkeyHex != "" {
+			return nil, fmt.Errorf(
+				"authorized key %q: set only one of public_key_hex and ed25519_pubkey_hex",
+				k.Caller,
+			)
+		}
+		if k.Ed25519PubkeyHex != "" {
+			hexKey, field = k.Ed25519PubkeyHex, "ed25519_pubkey_hex"
+		}
+	case signkey.AlgorithmMLDSA65:
+		if k.Ed25519PubkeyHex != "" {
+			return nil, fmt.Errorf(
+				"authorized key %q: ed25519_pubkey_hex is not valid with algorithm %q; use public_key_hex",
+				k.Caller,
+				algorithm,
+			)
+		}
+	default:
+		return nil, fmt.Errorf(
+			"authorized key %q: unknown algorithm %q (supported: %s, %s)",
+			k.Caller,
+			k.Algorithm,
+			signkey.AlgorithmEd25519,
+			signkey.AlgorithmMLDSA65,
+		)
+	}
+	raw, err := hex.DecodeString(hexKey)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"authorized key %q: invalid %s: %w",
+			k.Caller,
+			field,
+			err,
+		)
+	}
+	var v signkey.Verifier
+	if algorithm == signkey.AlgorithmMLDSA65 {
+		v, err = signkey.NewMLDSA65(raw)
+	} else {
+		v, err = signkey.NewEd25519(raw)
+	}
+	if err != nil {
+		return nil, fmt.Errorf(
+			"authorized key %q: %s: %w",
+			k.Caller,
+			field,
+			err,
+		)
+	}
+	return v, nil
 }
 
 // BuildCallerPolicies maps the configured caller_policies (caller -> key hash

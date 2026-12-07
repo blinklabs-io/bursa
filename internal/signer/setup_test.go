@@ -17,6 +17,7 @@ package signer
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -30,6 +31,7 @@ import (
 	"github.com/blinklabs-io/bursa/internal/config"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	sops "github.com/blinklabs-io/bursa/internal/sops"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 func TestKeyTypeFromEnvelope(t *testing.T) {
@@ -388,8 +390,8 @@ func TestBuildAuthorizedKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildAuthorizedKeys: %v", err)
 	}
-	if len(m["alice"]) != 32 {
-		t.Fatalf("expected 32-byte key for alice, got %d", len(m["alice"]))
+	if m["alice"] == nil || m["alice"].SignatureSize() != 64 {
+		t.Fatalf("expected an ed25519 verifier for alice, got %v", m["alice"])
 	}
 	if _, err := BuildAuthorizedKeys([]config.SignerAuthorizedKeyConfig{{Caller: "", Ed25519PubkeyHex: pubHex}}); err == nil {
 		t.Fatal("expected error for empty caller")
@@ -511,5 +513,55 @@ func TestBuildCallerACLKESAgents(t *testing.T) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestBuildAuthorizedKeys_Algorithms(t *testing.T) {
+	t.Parallel()
+	mlPub, _, err := mldsa65.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mlHex := hex.EncodeToString(mlPub.Bytes())
+	edHex := strings.Repeat("cd", 32)
+
+	m, err := BuildAuthorizedKeys([]config.SignerAuthorizedKeyConfig{
+		{Caller: "legacy", Ed25519PubkeyHex: edHex},
+		{Caller: "ed", Algorithm: "ed25519", PublicKeyHex: edHex},
+		{Caller: "ml", Algorithm: "mldsa65", PublicKeyHex: mlHex},
+	})
+	if err != nil {
+		t.Fatalf("BuildAuthorizedKeys: %v", err)
+	}
+	for caller, want := range map[string]int{"legacy": 64, "ed": 64, "ml": 3309} {
+		k := m[caller]
+		if k == nil {
+			t.Fatalf("%s: no key built", caller)
+		}
+		if got := k.SignatureSize(); got != want {
+			t.Fatalf("%s signature size = %d, want %d", caller, got, want)
+		}
+	}
+
+	bad := []struct {
+		name    string
+		entry   config.SignerAuthorizedKeyConfig
+		wantErr string
+	}{
+		{"unknown algorithm", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "rsa", PublicKeyHex: edHex}, "unknown algorithm"},
+		{"mldsa wrong length", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "mldsa65", PublicKeyHex: edHex}, "public_key_hex"},
+		{"mldsa bad hex", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "mldsa65", PublicKeyHex: "zz"}, "public_key_hex"},
+		{"mldsa missing key", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "mldsa65"}, "public_key_hex"},
+		{"mldsa with ed25519 field", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "mldsa65", Ed25519PubkeyHex: mlHex}, "ed25519_pubkey_hex"},
+		{"ed25519 both fields", config.SignerAuthorizedKeyConfig{Caller: "a", PublicKeyHex: edHex, Ed25519PubkeyHex: edHex}, "only one"},
+		{"ed25519 missing key", config.SignerAuthorizedKeyConfig{Caller: "a"}, "public_key_hex"},
+		{"ed25519 explicit missing key", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "ed25519"}, "public_key_hex"},
+		{"ed25519 wrong length via public_key_hex", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "ed25519", PublicKeyHex: mlHex}, "public_key_hex"},
+	}
+	for _, tc := range bad {
+		_, err := BuildAuthorizedKeys([]config.SignerAuthorizedKeyConfig{tc.entry})
+		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("%s: err = %v, want substring %q", tc.name, err, tc.wantErr)
+		}
 	}
 }
