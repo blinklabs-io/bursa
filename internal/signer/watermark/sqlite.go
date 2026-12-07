@@ -195,6 +195,40 @@ func (s *SqliteWatermark) Commit(
 	return nil
 }
 
+// sqlitePruneSlotRecordsSQL deletes the slot records PruneSlotRecords names,
+// with the arguments slotPruneArgs builds. The prefix range seeks the
+// primary key, which sorts in byte order. Decimal text does not sort
+// numerically, so the slot is compared by length first, then as text of
+// equal length; no cast, so no slot is out of range.
+const sqlitePruneSlotRecordsSQL = `DELETE FROM watermark
+ WHERE record_key >= ?1 AND record_key < ?2
+   AND substr(record_key, 1, ?3) = ?1
+   AND substr(record_key, ?3 + 1) NOT GLOB '*[^0-9]*'
+   AND (substr(record_key, ?3 + 1) = '0'
+     OR substr(record_key, ?3 + 1) GLOB '[1-9]*')
+   AND (length(substr(record_key, ?3 + 1)) < ?4
+     OR (length(substr(record_key, ?3 + 1)) = ?4
+       AND substr(record_key, ?3 + 1) < ?5))`
+
+// PruneSlotRecords implements SlotPruner.
+func (s *SqliteWatermark) PruneSlotRecords(
+	ctx context.Context,
+	key backend.KeyHash,
+	scopePrefix string,
+	below uint64,
+) (int64, error) {
+	res, err := s.db.ExecContext(ctx, sqlitePruneSlotRecordsSQL,
+		slotPruneArgs(key, scopePrefix, below)...)
+	if err != nil {
+		return 0, fmt.Errorf("watermark prune slot records: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("watermark prune slot records: %w", err)
+	}
+	return n, nil
+}
+
 func (s *SqliteWatermark) CounterFor(
 	ctx context.Context,
 	key backend.KeyHash,

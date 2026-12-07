@@ -330,6 +330,7 @@ func newProfile(
 		if err != nil {
 			return nil, err
 		}
+		g.slotsPerKESPeriod = cfg.SlotsPerKESPeriod
 		guard = g
 	case cfg.GuardPath == "":
 		return nil, errors.New("kesagent: guard_path is required")

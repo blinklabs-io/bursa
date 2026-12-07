@@ -21,7 +21,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 )
@@ -132,6 +134,23 @@ type CounterWatermark interface {
 		key backend.KeyHash,
 		ops ...CounterOp,
 	) error
+}
+
+// SlotPruner is implemented by stores that can delete the payload records a
+// slot guard no longer needs.
+type SlotPruner interface {
+	// PruneSlotRecords deletes the payload records of key whose scope is
+	// scopePrefix followed by a slot below the given slot, written in
+	// canonical decimal as strconv.FormatUint writes it: any uint64, with no
+	// sign and no leading zero. It leaves every other record alone: other
+	// keys, other prefixes, and scopes whose suffix is not such a decimal. It
+	// returns how many it deleted.
+	PruneSlotRecords(
+		ctx context.Context,
+		key backend.KeyHash,
+		scopePrefix string,
+		below uint64,
+	) (int64, error)
 }
 
 // FloorCommitWatermark is implemented by stores that can raise a counter
@@ -274,6 +293,8 @@ func counterDecode(s string) (uint64, error) {
 var (
 	_ Watermark        = (*MemWatermark)(nil)
 	_ CounterWatermark = (*MemWatermark)(nil)
+	_ SlotPruner       = (*SqliteWatermark)(nil)
+	_ SlotPruner       = (*PostgresWatermark)(nil)
 	_ Watermark        = (*SqliteWatermark)(nil)
 	_ CounterWatermark = (*SqliteWatermark)(nil)
 	_ Pinger           = (*SqliteWatermark)(nil)
@@ -476,4 +497,33 @@ func (m *MemWatermark) CheckAndRaiseFloorAndCommit(
 	}
 	m.commitRecord(k, d)
 	return nil
+}
+
+// slotPruneArgs builds the arguments of the PruneSlotRecords statements: the
+// record key prefix, an exclusive upper bound of the prefix range, the
+// prefix length in characters, and the bound slot's decimal length and text.
+func slotPruneArgs(key backend.KeyHash, scopePrefix string, below uint64) []any {
+	prefix := recordKey(key, scopePrefix)
+	bound := strconv.FormatUint(below, 10)
+	return []any{
+		prefix,
+		prefixEnd(prefix),
+		utf8.RuneCountInString(prefix),
+		len(bound),
+		bound,
+	}
+}
+
+// prefixEnd returns a string above, in byte order, every string that starts
+// with prefix: prefix cut after its last ASCII byte below 0x7f, with that
+// byte incremented. Cutting at an ASCII byte keeps the result valid UTF-8.
+// A record key always holds the ASCII "|" separator; a prefix without such a
+// byte yields prefix itself, an empty range.
+func prefixEnd(prefix string) string {
+	for i := len(prefix) - 1; i >= 0; i-- {
+		if c := prefix[i]; c < 0x7f {
+			return prefix[:i] + string(rune(c+1))
+		}
+	}
+	return prefix
 }

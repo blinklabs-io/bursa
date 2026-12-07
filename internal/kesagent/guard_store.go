@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"sync"
 	"time"
@@ -60,6 +61,12 @@ type SharedGuardStore interface {
 // profile lock on the signing path, so a hung database must not hold it.
 const sharedGuardTimeout = 5 * time.Second
 
+// slotPruneTimeout bounds one slot record prune. The prune runs in the
+// background, off the signing path, so a slow store delays no signature; an
+// index seek keeps a healthy store well inside it. A prune cut short leaves
+// its records to the prune of the next floor.
+const slotPruneTimeout = time.Second
+
 // sharedGuard is a profile's guard in a SharedGuardStore. The record key is
 // the hash of the pool's cold verification key; scopes carry the profile's
 // network (its genesis system start and network magic), because one cold key may serve several
@@ -73,6 +80,10 @@ const sharedGuardTimeout = 5 * time.Second
 //     the first header body recorded for a slot wins on every replica, an
 //     identical body passes again (a retry), and a different body is refused
 //     as ErrSlotEquivocation.
+//   - A slot record is only read while a header for its slot could still pass
+//     the period floor, so when the floor rises the records of slots more
+//     than one KES period below it are deleted, if the store implements
+//     watermark.SlotPruner and slotsPerKESPeriod is set.
 //   - Refusing a slot older than the last one signed is per replica: the
 //     replica's own last signed slot, held in memory, as an extra check.
 type sharedGuard struct {
@@ -86,12 +97,32 @@ type sharedGuard struct {
 	// the write.
 	onWrite func(d time.Duration, failed bool)
 
+	// slotsPerKESPeriod, when set before the guard is used, lets the guard
+	// prune slot records a floor can no longer reach. The agent only signs a
+	// header whose slot lies in the requested period, so a slot below the
+	// floor's first slot is refused as ErrPeriodRollback before its record is
+	// read.
+	slotsPerKESPeriod uint64
+
 	mu      sync.Mutex
 	floor   uint64
 	set     bool
 	slot    uint64
 	slotSet bool
 	fresh   bool
+
+	// prunedFloor is the floor the last prune was scheduled for.
+	prunedFloor    uint64
+	prunedFloorSet bool
+	// pruneBelow is the bound of a prune scheduled but not yet started, and
+	// prunePending says one is. pruning says the prune goroutine is running;
+	// it takes each scheduled bound in turn, so at most one prune runs.
+	pruneBelow   uint64
+	prunePending bool
+	pruning      bool
+	// closed stops new prunes; pruneDone lets Close wait for a running one.
+	closed    bool
+	pruneDone sync.WaitGroup
 }
 
 // newSharedGuard opens the guard of the profile for coldVKey on the network
@@ -135,14 +166,21 @@ func (g *sharedGuard) Floor() (uint64, bool) {
 	return g.floor, g.set
 }
 
-// Close does nothing: the store belongs to the caller that configured it.
-func (g *sharedGuard) Close() {}
+// Close waits for a slot record prune that is running and stops new ones. It
+// does not close the store, which belongs to the caller that configured it.
+func (g *sharedGuard) Close() {
+	g.mu.Lock()
+	g.closed = true
+	g.mu.Unlock()
+	g.pruneDone.Wait()
+}
 
 // Authorize raises the shared period floor to period, or returns
 // ErrPeriodRollback when the floor is already above it.
 func (g *sharedGuard) Authorize(_ string, period uint64) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	defer g.schedulePruneLocked()
 	ctx, cancel := context.WithTimeout(context.Background(), sharedGuardTimeout)
 	defer cancel()
 	return g.raiseFloorLocked(ctx, period)
@@ -161,6 +199,9 @@ func (g *sharedGuard) AuthorizeHeader(
 ) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// Every exit, refusals included: the floor can rise before the slot
+	// record is refused.
+	defer g.schedulePruneLocked()
 	if g.set && period < g.floor {
 		return fmt.Errorf(
 			"%w: period %d < floor %d",
@@ -212,6 +253,59 @@ func (g *sharedGuard) AuthorizeHeader(
 		g.slot, g.slotSet = slot, true
 	}
 	return nil
+}
+
+// schedulePruneLocked schedules the deletion of the slot records more than
+// one KES period below the floor, once per floor value, whichever call raised
+// the floor. The prune runs in a goroutine with its own timeout, so the
+// signature that raised the floor never waits for it; a floor raised while a
+// prune runs is pruned after it. Its bound is fixed here, below the floor's
+// first slot, so it never reaches a slot the floor still admits.
+// Housekeeping: a failure leaves the records for the next floor and never
+// fails a signature. Caller holds g.mu.
+func (g *sharedGuard) schedulePruneLocked() {
+	pruner, ok := g.store.(watermark.SlotPruner)
+	if !ok || g.closed || g.slotsPerKESPeriod == 0 || !g.set || g.floor < 2 {
+		return
+	}
+	if g.prunedFloorSet && g.prunedFloor >= g.floor {
+		return
+	}
+	g.prunedFloor, g.prunedFloorSet = g.floor, true
+	if (g.floor - 1) > math.MaxUint64/g.slotsPerKESPeriod {
+		return
+	}
+	g.pruneBelow, g.prunePending = (g.floor-1)*g.slotsPerKESPeriod, true
+	if g.pruning {
+		return
+	}
+	g.pruning = true
+	g.pruneDone.Add(1)
+	go g.runPrunes(pruner)
+}
+
+// runPrunes runs the scheduled prunes one after another until none is left.
+func (g *sharedGuard) runPrunes(pruner watermark.SlotPruner) {
+	defer g.pruneDone.Done()
+	for {
+		g.mu.Lock()
+		if !g.prunePending {
+			g.pruning = false
+			g.mu.Unlock()
+			return
+		}
+		below := g.pruneBelow
+		g.prunePending = false
+		g.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), slotPruneTimeout)
+		// timedWrite reports a failure to onWrite, which counts it as a
+		// guard store error.
+		_ = g.timedWrite(func() error {
+			_, err := pruner.PruneSlotRecords(ctx, g.key, g.slotPrefix, below)
+			return err
+		})
+		cancel()
+	}
 }
 
 // raiseFloorLocked raises the shared floor to period. On a refusal it reloads
