@@ -26,9 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
-
 	"github.com/blinklabs-io/bursa/internal/signer/signkey"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 func mldsaCanonical(method, path string, body []byte, tsStr, nonce string) []byte {
