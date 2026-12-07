@@ -869,14 +869,24 @@ imported, so the pool can move to a replacement device.
 
 Before `armory-pool` reads a cold or owner signing key from standard input, it
 requires `-identity`, obtains a one-time challenge, and sends its ephemeral
-X25519 public key to `/v1/identity`. The device signs the route, challenge, both
-ephemeral encryption keys, and its public identity under the pinned identity
-key. The tool verifies that proof before reading the request, then encrypts the
-complete request to the authenticated device key. A forwarding or substituted
-HTTP endpoint sees only ciphertext. This holds only when the pinned identity
-came from a trusted source: `armory/e2e/sim-signer-opcert.sh` pins the identity
-it read over the same link, which protects against a later substitution but
-not against an endpoint present from the start.
+X25519 public key to `/v1/identity`. The device answers with an ephemeral
+X25519 public key and an ephemeral ML-KEM-768 encapsulation key, and signs the
+route, challenge, the host key, both device keys, and its public identity under
+the pinned identity key. The tool verifies that proof before reading the
+request. It then performs the X25519 exchange, encapsulates to the ML-KEM key,
+and derives the channel key with HKDF-SHA-256 from both shared secrets, the
+signed binding and the KEM ciphertext. The complete request is encrypted under
+that key with XChaCha20-Poly1305 and sent with the host X25519 public key and
+the KEM ciphertext. Reading a recorded request therefore requires breaking
+both X25519 and ML-KEM-768, which keeps a cold-key seed confidential against an
+adversary who records the link now and gains a quantum computer later. A device
+rejects a request that carries no KEM ciphertext, and the tool rejects a proof
+with no valid ML-KEM key, so the tool and the device firmware must be updated
+together: a device with older firmware needs reflashing. A forwarding or
+substituted HTTP endpoint sees only ciphertext. This holds only when the pinned
+identity came from a trusted source: `armory/e2e/sim-signer-opcert.sh` pins the
+identity it read over the same link, which protects against a later
+substitution but not against an endpoint present from the start.
 
 The identity proof rate limit is device-wide, so a peer on the USB link can
 exhaust it and keep the operator from provisioning until the window passes.
