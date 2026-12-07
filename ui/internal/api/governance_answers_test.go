@@ -92,6 +92,7 @@ func TestGovernanceAnswersBuildsAPendingTransaction(t *testing.T) {
 	}
 	if hex.EncodeToString(fa.req.Stake[:]) != answerStake ||
 		fa.req.InvalidHereafter != 99 || len(fa.req.Answers) != 1 ||
+		hex.EncodeToString(fa.req.Answers[0].Action.TxHash[:]) != strings.Repeat("ab", 32) ||
 		fa.req.Answers[0].Action.Index != 2 ||
 		fa.req.Answers[0].Choice != cip204.No {
 		t.Errorf("builder got %+v", fa.req)
