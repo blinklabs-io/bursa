@@ -143,3 +143,34 @@ func TestEncryptedAdminValidRequestSucceedsWithinFailureBudget(t *testing.T) {
 		t.Fatalf("valid request after failures: %d %s", code, body)
 	}
 }
+
+func TestEncryptedAdminInvalidChallengeNotCountedAgainstFailureBudget(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	f := newBudgetFixture(t)
+
+	var req EncryptedAdminRequest
+	if err := json.Unmarshal(f.bad, &req); err != nil {
+		t.Fatal(err)
+	}
+	// a challenge the device never issued: its MAC does not verify
+	req.Challenge[len(req.Challenge)-1] ^= 0xff
+	unissued, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for range adminFailureBurst {
+		code, body := f.post(t, unissued)
+		if code != http.StatusBadRequest ||
+			!strings.Contains(body, "unknown or used challenge") {
+			t.Fatalf("unissued challenge: %d %s", code, body)
+		}
+	}
+
+	if code, body := f.post(t, f.valid); code != http.StatusOK {
+		t.Fatalf("valid request after unissued challenges: %d %s", code, body)
+	}
+}
