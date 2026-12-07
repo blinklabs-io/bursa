@@ -459,7 +459,7 @@ kes_agent:
   store:
     type: "postgres"
     dsn_env: "KESAGENT_PG_DSN"
-    age_recipients: ["age1..."]             # seal staged keys to these
+    age_recipients: ["age1pq1..."]          # seal staged keys to these
     age_identity_file: "/etc/bursa/age.txt" # unseal installed keys with these
     key_poll_interval: "10s"                # optional, default 10s
 ```

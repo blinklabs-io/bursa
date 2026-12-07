@@ -15,6 +15,9 @@
 package sops
 
 import (
+	"bytes"
+	"io"
+	"log/slog"
 	"testing"
 
 	"filippo.io/age"
@@ -26,7 +29,7 @@ import (
 
 func TestMasterKeysRejectsEmptyConfig(t *testing.T) {
 	t.Parallel()
-	keys, err := masterKeys(&config.Config{})
+	keys, err := masterKeys(&config.Config{}, discardLogger())
 	require.ErrorIs(t, err, ErrNoMasterKey)
 	require.Empty(t, keys)
 }
@@ -41,7 +44,7 @@ func TestMasterKeysRejectsMalformedResources(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := masterKeys(&cfg)
+			_, err := masterKeys(&cfg, discardLogger())
 			require.Error(t, err)
 			require.NotErrorIs(t, err, ErrNoMasterKey)
 		})
@@ -60,7 +63,7 @@ func TestMasterKeysCombinesConfiguredResources(t *testing.T) {
 			KMSKeyARN: "arn:aws:kms:us-east-1:123456789012:key/abcd",
 		},
 		Age: config.AgeConfig{Recipients: id.Recipient().String()},
-	})
+	}, discardLogger())
 	require.NoError(t, err)
 	require.Len(t, keys, 3)
 }
@@ -108,7 +111,7 @@ func TestMasterKeysRejectsMalformedGoogleResourceID(t *testing.T) {
 	} {
 		_, err := masterKeys(&config.Config{
 			Google: config.GoogleConfig{ResourceId: id},
-		})
+		}, discardLogger())
 		require.Error(t, err, id)
 		require.NotErrorIs(t, err, ErrNoMasterKey)
 	}
@@ -123,7 +126,7 @@ func TestMasterKeysTrimsEachEntry(t *testing.T) {
 	keys, err := masterKeys(&config.Config{
 		Google: config.GoogleConfig{ResourceId: "\t" + gcpID + "\n"},
 		Aws:    config.AwsConfig{KMSKeyARN: "\t" + kmsArn + "\n"},
-	})
+	}, discardLogger())
 	require.NoError(t, err)
 	require.Len(t, keys, 2)
 	gk, ok := keys[0].(*gcpkms.MasterKey)
@@ -132,4 +135,71 @@ func TestMasterKeysTrimsEachEntry(t *testing.T) {
 	ak, ok := keys[1].(*kms.MasterKey)
 	require.True(t, ok, "got %T", keys[1])
 	require.Equal(t, kmsArn, ak.Arn)
+}
+
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func captureLogger() (*slog.Logger, *bytes.Buffer) {
+	var buf bytes.Buffer
+	return slog.New(slog.NewTextHandler(&buf, nil)), &buf
+}
+
+func TestEncryptDecryptWithHybridAgeRecipient(t *testing.T) {
+	// Not t.Parallel: Decrypt reads SOPS_AGE_KEY from the process
+	// environment.
+	id, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+	recipient := id.Recipient().String()
+	require.Contains(t, recipient, "age1pq1")
+	t.Setenv("SOPS_AGE_KEY", id.String())
+
+	plain := []byte(`{"mnemonic":"seed words"}`)
+	enc, err := EncryptWithConfig(
+		plain,
+		&config.Config{Age: config.AgeConfig{Recipients: recipient}},
+	)
+	require.NoError(t, err)
+	require.NotContains(t, string(enc), "seed words")
+	require.Contains(t, string(enc), recipient)
+
+	dec, err := Decrypt(enc)
+	require.NoError(t, err)
+	require.JSONEq(t, string(plain), string(dec))
+}
+
+func TestMasterKeysWarnsOnClassicalAgeRecipient(t *testing.T) {
+	t.Parallel()
+	classical, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+	hybrid, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+	classicalRecipient := classical.Recipient().String()
+	hybridRecipient := hybrid.Recipient().String()
+
+	logger, buf := captureLogger()
+	keys, err := masterKeys(&config.Config{
+		Age: config.AgeConfig{
+			Recipients: classicalRecipient + ", " + hybridRecipient,
+		},
+	}, logger)
+	require.NoError(t, err)
+	require.Len(t, keys, 2, "classical recipients stay accepted")
+	out := buf.String()
+	require.Contains(t, out, "level=WARN")
+	require.Contains(t, out, classicalRecipient)
+	require.NotContains(t, out, hybridRecipient)
+}
+
+func TestMasterKeysDoesNotWarnOnHybridAgeRecipient(t *testing.T) {
+	t.Parallel()
+	hybrid, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+	logger, buf := captureLogger()
+	_, err = masterKeys(&config.Config{
+		Age: config.AgeConfig{Recipients: hybrid.Recipient().String()},
+	}, logger)
+	require.NoError(t, err)
+	require.Empty(t, buf.String())
 }

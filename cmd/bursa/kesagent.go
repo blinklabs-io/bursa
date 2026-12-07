@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -268,7 +269,7 @@ func runKesAgent(configFile string) int {
 		logger.Error("invalid kes_agent.store", "error", err)
 		return 1
 	}
-	sealer, keyPollInterval, err := kesAgentKeySealer(kc.Store)
+	sealer, keyPollInterval, err := kesAgentKeySealer(kc.Store, logger)
 	if err != nil {
 		logger.Error("invalid kes_agent.store", "error", err)
 		return 1
@@ -718,6 +719,7 @@ const defaultKesAgentKeyPollInterval = 10 * time.Second
 // age sealer and poll interval, or a nil sealer when the key is not shared.
 func kesAgentKeySealer(
 	sc config.KESAgentStoreConfig,
+	logger *slog.Logger,
 ) (*kesagent.KeySealer, time.Duration, error) {
 	if len(sc.AgeRecipients) == 0 && sc.AgeIdentityFile == "" {
 		if sc.KeyPollInterval != "" {
@@ -750,7 +752,11 @@ func kesAgentKeySealer(
 		}
 		poll = d
 	}
-	sealer, err := kesagent.NewKeySealer(sc.AgeRecipients, sc.AgeIdentityFile)
+	sealer, err := kesagent.NewKeySealer(
+		sc.AgeRecipients,
+		sc.AgeIdentityFile,
+		logger,
+	)
 	if err != nil {
 		return nil, 0, err
 	}

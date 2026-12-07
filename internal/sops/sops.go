@@ -17,11 +17,14 @@ package sops
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/blinklabs-io/bursa/internal/config"
+	"github.com/blinklabs-io/bursa/internal/logging"
 	sops "github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/aes"
 	"github.com/getsops/sops/v3/age"
@@ -77,7 +80,7 @@ func splitEntries(list string) []string {
 // masterKeys builds the master keys for every configured resource. Any one of
 // them can decrypt the result. It fails when none is configured or when a
 // configured value is malformed.
-func masterKeys(cfg *config.Config) ([]skeys.MasterKey, error) {
+func masterKeys(cfg *config.Config, logger *slog.Logger) ([]skeys.MasterKey, error) {
 	if !Configured(cfg) {
 		return nil, ErrNoMasterKey
 	}
@@ -96,6 +99,7 @@ func masterKeys(cfg *config.Config) ([]skeys.MasterKey, error) {
 		keys = append(keys, kms.NewMasterKeyFromArn(v, nil, ""))
 	}
 	if cfg.Age.Recipients != "" {
+		warnClassicalAgeRecipients(logger, splitEntries(cfg.Age.Recipients))
 		ageKeys, err := age.MasterKeysFromRecipients(cfg.Age.Recipients)
 		if err != nil {
 			return nil, fmt.Errorf("invalid age recipients: %w", err)
@@ -105,6 +109,24 @@ func masterKeys(cfg *config.Config) ([]skeys.MasterKey, error) {
 		}
 	}
 	return keys, nil
+}
+
+// warnedClassical holds the classical recipients already reported, so a
+// recipient is named once per process rather than on every encryption.
+var warnedClassical sync.Map
+
+// warnClassicalAgeRecipients warns once per recipient about each age
+// recipient that is not a post-quantum hybrid (age1pq1...) recipient.
+func warnClassicalAgeRecipients(logger *slog.Logger, recipients []string) {
+	for _, r := range config.ClassicalAgeRecipients(recipients) {
+		if _, seen := warnedClassical.LoadOrStore(r, struct{}{}); seen {
+			continue
+		}
+		logger.Warn(
+			"age recipient is not post-quantum: wallet data sealed to it can be decrypted later by an adversary able to break X25519; use an age1pq1 recipient",
+			"recipient", r,
+		)
+	}
 }
 
 func Encrypt(data []byte) ([]byte, error) {
@@ -131,7 +153,7 @@ func EncryptWithConfig(data []byte, cfg *config.Config) ([]byte, error) {
 
 	// Resolve and validate the master keys before touching the data so a
 	// missing or malformed resource is reported as such, not as a tree error.
-	keys, err := masterKeys(cfg)
+	keys, err := masterKeys(cfg, logging.GetLogger())
 	if err != nil {
 		return nil, err
 	}
