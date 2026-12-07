@@ -28,6 +28,7 @@ import (
 	bursa "github.com/blinklabs-io/bursa"
 	"github.com/blinklabs-io/bursa/ui/internal/activity"
 	"github.com/blinklabs-io/bursa/ui/internal/chain"
+	"github.com/blinklabs-io/bursa/ui/internal/cip204"
 	"github.com/blinklabs-io/bursa/ui/internal/connector"
 	"github.com/blinklabs-io/bursa/ui/internal/contacts"
 	"github.com/blinklabs-io/bursa/ui/internal/dex"
@@ -277,6 +278,7 @@ type handlerOptions struct {
 	migrateScripts  ScriptMigrator
 	activity        Activity
 	surveys         Surveys
+	answers         GovernanceAnswers
 	autoLockRuntime autoLockRuntime
 	externalHandles ExternalHandleResolver
 }
@@ -347,6 +349,11 @@ func WithActivity(a Activity) HandlerOption {
 // WithSurveys enables the CIP-179 survey routes.
 func WithSurveys(sv Surveys) HandlerOption {
 	return func(cfg *handlerOptions) { cfg.surveys = sv }
+}
+
+// WithGovernanceAnswers enables the CIP-204 holder answer route.
+func WithGovernanceAnswers(a GovernanceAnswers) HandlerOption {
+	return func(cfg *handlerOptions) { cfg.answers = a }
 }
 
 // WithExternalHandleResolver enables the fixed-service Handle fallback. The
@@ -646,6 +653,13 @@ type Surveys interface {
 	// Reveal unseals a sealed survey's responses with the drand beacon for its
 	// reveal round. Fetching that beacon from a relay needs the caller's consent.
 	Reveal(ctx context.Context, req survey.RevealRequest) (survey.Detail, error)
+}
+
+// GovernanceAnswers builds CIP-204 holder answers on governance actions into a
+// pending transaction confirmed through the spend flow. *cip204.Service
+// satisfies it.
+type GovernanceAnswers interface {
+	Build(ctx context.Context, req cip204.AnswerRequest) (spend.Preview, error)
 }
 
 const defaultWindow = 20
@@ -2526,6 +2540,9 @@ func NewHandler(
 	if sv := cfg.surveys; sv != nil {
 		registerSurveyRoutes(mux, st, sv)
 	}
+	if ga := cfg.answers; ga != nil {
+		registerAnswerRoutes(mux, st, ga)
+	}
 
 	// GET /wallet/send/{id}/hardware-sign-request — structured signing request for Ledger.
 	// The pending entry is NOT consumed — the user can still confirm online instead.
@@ -3367,6 +3384,22 @@ func registerSurveyRoutes(mux *http.ServeMux, st Statuser, sv Surveys) {
 	)
 }
 
+// registerAnswerRoutes registers the CIP-204 route. It returns a pending
+// transaction that POST /wallet/send/{id}/confirm signs and submits.
+func registerAnswerRoutes(mux *http.ServeMux, st Statuser, ga GovernanceAnswers) {
+	mux.HandleFunc(
+		"POST /wallet/governance/answers",
+		readyGate(st, func(w http.ResponseWriter, r *http.Request) {
+			var req cip204.AnswerRequest
+			if !decodeBody(w, r, &req) {
+				return
+			}
+			pv, err := ga.Build(r.Context(), req)
+			serveAnswer(w, pv, err)
+		}),
+	)
+}
+
 // registerMultiSigRoutes wires the native multi-signature endpoints under
 // /wallet/multisig. Account management (list/create/get/delete) and sharing the
 // wallet's own participant key are local/offline; balance is a node read
@@ -3883,6 +3916,23 @@ func serveSurvey[T any](w http.ResponseWriter, v T, err error) {
 		writeJSON(w, http.StatusForbidden, errBody(err))
 	case errors.Is(err, survey.ErrIndexing),
 		errors.Is(err, survey.ErrHistoryTooLarge):
+		writeJSON(w, http.StatusServiceUnavailable, errBody(err))
+	default:
+		serve(w, v, err)
+	}
+}
+
+// serveAnswer maps CIP-204 builder errors to HTTP statuses and leaves the rest
+// (spend and wallet sentinels) to serve.
+func serveAnswer[T any](w http.ResponseWriter, v T, err error) {
+	switch {
+	case errors.Is(err, cip204.ErrActionNotFound):
+		writeJSON(w, http.StatusNotFound, errBody(err))
+	case errors.Is(err, cip204.ErrActionClosed),
+		errors.Is(err, cip204.ErrCredentialIneligible):
+		writeJSON(w, http.StatusUnprocessableEntity, errBody(err))
+	case errors.Is(err, cip204.ErrWindowUnknown),
+		errors.Is(err, chain.ErrAnswerHistoryUnavailable):
 		writeJSON(w, http.StatusServiceUnavailable, errBody(err))
 	default:
 		serve(w, v, err)

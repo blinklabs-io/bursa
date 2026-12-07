@@ -25,6 +25,8 @@ import (
 	"testing"
 
 	"github.com/Salvionied/apollo/v2/backend"
+	"github.com/blinklabs-io/bursa/ui/internal/chain"
+	"github.com/blinklabs-io/bursa/ui/internal/connector"
 	"github.com/blinklabs-io/bursa/ui/internal/spend"
 	"github.com/blinklabs-io/bursa/ui/internal/wallet"
 	"github.com/blinklabs-io/gouroboros/cbor"
@@ -143,6 +145,7 @@ type flow struct {
 	answer *Service
 	stake  [28]byte
 	addr0  string
+	acct   *wallet.Account
 	rec    Record
 }
 
@@ -169,7 +172,7 @@ func newFlow(t *testing.T) *flow {
 	}}
 	return &flow{
 		spends: spends, node: n, chain: c, answer: NewService(spends, c),
-		stake: stake, addr0: acct.ReceiveAddresses[0], rec: rec,
+		stake: stake, addr0: acct.ReceiveAddresses[0], acct: acct, rec: rec,
 	}
 }
 
@@ -336,6 +339,78 @@ func TestExternalSigningPartialWitness(t *testing.T) {
 	}
 	if len(items) != 1 {
 		t.Fatalf("partial witness set has %d witnesses, want only the stake key's", len(items))
+	}
+}
+
+// noUTxOs stands in for the chain read the connector does on a best-effort
+// basis to find which inputs belong to the wallet.
+type noUTxOs struct{}
+
+func (noUTxOs) AccountAddresses(context.Context, string) ([]string, error) { return nil, nil }
+func (noUTxOs) AddressUTxOs(context.Context, string) ([]chain.UTxO, error) { return nil, nil }
+
+// A dApp-side CIP-30 signTx on the wallet's connector backend returns the stake
+// key's witness over the answer transaction's own body.
+func TestConnectorSignTxSignsTheAnswer(t *testing.T) {
+	t.Parallel()
+	f := newFlow(t)
+	raw, _ := f.unsigned(t, f.build(t))
+	backend := connector.NewWalletBackend(nil, f.spends, f.acct, "preview", noUTxOs{})
+
+	wsHex, err := backend.SignTx(context.Background(), hex.EncodeToString(raw), false, flowPassword)
+	if err != nil {
+		t.Fatalf("SignTx: %v", err)
+	}
+	var ws conway.ConwayTransactionWitnessSet
+	if _, err := cbor.Decode(mustHex(t, wsHex), &ws); err != nil {
+		t.Fatal(err)
+	}
+	w := hasStakeKey(t, ws.VkeyWitnesses.Items(), f.stake)
+	if w == nil {
+		t.Fatal("witness set lacks the stake key")
+	}
+	body, err := spend.ExtractTxBodyCbor(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := common.Blake2b256Hash(body)
+	if !ed25519.Verify(w.Vkey, id[:], w.Signature) {
+		t.Fatal("stake key witness does not verify over the answer transaction's body hash")
+	}
+}
+
+// The answer transaction itself, with a required key the wallet does not hold
+// added to the caller's signer list, is signed in part only when allowed, and
+// the partial witness verifies over the answer's body.
+func TestExternalSigningPartialWitnessOnTheAnswerTransaction(t *testing.T) {
+	t.Parallel()
+	f := newFlow(t)
+	raw, tx := f.unsigned(t, f.build(t))
+	body, err := spend.ExtractTxBodyCbor(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := common.Blake2b224(bytes.Repeat([]byte{0x77}, 28))
+	signers := append(tx.RequiredSigners(), foreign)
+
+	if _, err := f.spends.WitnessTx("", body, signers, []string{f.addr0}, flowPassword, false); err == nil {
+		t.Fatal("WitnessTx signed in full although a required key is not the wallet's")
+	}
+	wsCbor, err := f.spends.WitnessTx("", body, signers, []string{f.addr0}, flowPassword, true)
+	if err != nil {
+		t.Fatalf("partial WitnessTx: %v", err)
+	}
+	var ws conway.ConwayTransactionWitnessSet
+	if _, err := cbor.Decode(wsCbor, &ws); err != nil {
+		t.Fatal(err)
+	}
+	w := hasStakeKey(t, ws.VkeyWitnesses.Items(), f.stake)
+	if w == nil {
+		t.Fatal("partial witness set lacks the stake key")
+	}
+	id := common.Blake2b256Hash(body)
+	if !ed25519.Verify(w.Vkey, id[:], w.Signature) {
+		t.Fatal("partial stake key witness does not verify over the answer's body hash")
 	}
 }
 
