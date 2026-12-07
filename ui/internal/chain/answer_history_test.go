@@ -326,6 +326,30 @@ func TestAnswerWindowsEligibility(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			// The tables are read registrations first, so only the
+			// certificate index puts this deregistration before the
+			// registration that follows it in the same transaction.
+			name: "certificates in one earlier transaction apply in certificate order",
+			setup: func(f *answerFixture) {
+				f.event("stake_registration", cred, 900, 0, 0)
+				tx := f.tx(1000, 0)
+				f.certEvent("stake_registration_delegation", cred, 1000, tx, 1)
+				f.certEvent("stake_deregistration", cred, 1000, tx, 0)
+			},
+			want:   AnswerWindow{Open: true, Registered: true, CloseSlot: 4000},
+			wantOK: true,
+		},
+		{
+			name: "a deregistration after a registration in one transaction interrupts it",
+			setup: func(f *answerFixture) {
+				tx := f.tx(1000, 0)
+				f.certEvent("stake_registration", cred, 1000, tx, 0)
+				f.certEvent("deregistration", cred, 1000, tx, 1)
+			},
+			want:   AnswerWindow{Open: true, Registered: false, CloseSlot: 4000},
+			wantOK: true,
+		},
+		{
 			name: "another credential's registration does not count",
 			setup: func(f *answerFixture) {
 				f.event("stake_registration", other, 900, 0, 0)
@@ -493,9 +517,10 @@ func TestAnswerWindowsUsesAnImportBaselineBeforeTheAction(t *testing.T) {
 	}
 	// A later deregistration still interrupts it.
 	f.event("stake_deregistration", cred, 1300, 0, 0)
-	w, _, err = f.window(cred, act)
-	if err != nil || w.Registered {
-		t.Fatalf("after deregistration: %+v, err %v, want unregistered", w, err)
+	w, ok, err = f.window(cred, act)
+	if err != nil || !ok || w.Registered {
+		t.Fatalf("after deregistration: %+v (found %v, err %v), want unregistered",
+			w, ok, err)
 	}
 }
 
