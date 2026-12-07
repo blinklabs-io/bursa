@@ -533,14 +533,14 @@ func TestBuildAuthorizedKeys_Algorithms(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildAuthorizedKeys: %v", err)
 	}
-	if got := m["legacy"].SignatureSize(); got != 64 {
-		t.Fatalf("legacy signature size = %d, want 64", got)
-	}
-	if got := m["ed"].SignatureSize(); got != 64 {
-		t.Fatalf("ed25519 signature size = %d, want 64", got)
-	}
-	if got := m["ml"].SignatureSize(); got != 3309 {
-		t.Fatalf("mldsa65 signature size = %d, want 3309", got)
+	for caller, want := range map[string]int{"legacy": 64, "ed": 64, "ml": 3309} {
+		k := m[caller]
+		if k == nil {
+			t.Fatalf("%s: no key built", caller)
+		}
+		if got := k.SignatureSize(); got != want {
+			t.Fatalf("%s signature size = %d, want %d", caller, got, want)
+		}
 	}
 
 	bad := []struct {
