@@ -125,7 +125,10 @@ func TestRequestSigning_MLDSA65Tampered(t *testing.T) {
 	}
 
 	// Signature made by another ML-DSA key.
-	_, otherSK, _ := mldsa65.GenerateKey(rand.Reader)
+	_, otherSK, err := mldsa65.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req = signMLDSAReq(t, "ml", otherSK, []byte("b"), time.Now(), "n-key")
 	if _, _, err := a.Authenticate(req); err != errInvalidSignature {
 		t.Fatalf("wrong key: err = %v, want errInvalidSignature", err)

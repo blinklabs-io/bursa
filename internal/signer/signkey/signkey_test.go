@@ -56,7 +56,10 @@ func TestEd25519KeyLength(t *testing.T) {
 	if _, err := NewEd25519(make([]byte, 5)); err == nil {
 		t.Fatal("short key accepted")
 	}
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	v, err := NewEd25519(pub)
 	if err != nil {
 		t.Fatal(err)
