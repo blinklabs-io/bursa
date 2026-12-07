@@ -214,3 +214,24 @@ func TestMasterKeysDoesNotWarnOnMalformedAgeRecipient(t *testing.T) {
 	require.NotErrorIs(t, err, ErrNoMasterKey)
 	require.Empty(t, buf.String(), "a rejected recipient is not reported as classical")
 }
+
+func TestMasterKeysWarnsOncePerClassicalRecipient(t *testing.T) {
+	t.Parallel()
+	// A fresh recipient keeps the process-wide record of reported recipients
+	// from interfering with other tests.
+	classical, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+	cfg := &config.Config{
+		Age: config.AgeConfig{Recipients: classical.Recipient().String()},
+	}
+
+	first, firstBuf := captureLogger()
+	_, err = masterKeys(cfg, first)
+	require.NoError(t, err)
+	require.Contains(t, firstBuf.String(), "level=WARN")
+
+	second, secondBuf := captureLogger()
+	_, err = masterKeys(cfg, second)
+	require.NoError(t, err)
+	require.Empty(t, secondBuf.String(), "recipient reported twice")
+}
