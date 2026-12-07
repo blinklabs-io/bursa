@@ -554,6 +554,8 @@ func TestBuildAuthorizedKeys_Algorithms(t *testing.T) {
 		{"mldsa missing key", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "mldsa65"}, "public_key_hex"},
 		{"mldsa with ed25519 field", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "mldsa65", Ed25519PubkeyHex: mlHex}, "ed25519_pubkey_hex"},
 		{"ed25519 both fields", config.SignerAuthorizedKeyConfig{Caller: "a", PublicKeyHex: edHex, Ed25519PubkeyHex: edHex}, "only one"},
+		{"ed25519 missing key", config.SignerAuthorizedKeyConfig{Caller: "a"}, "public_key_hex"},
+		{"ed25519 explicit missing key", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "ed25519"}, "public_key_hex"},
 		{"ed25519 wrong length via public_key_hex", config.SignerAuthorizedKeyConfig{Caller: "a", Algorithm: "ed25519", PublicKeyHex: mlHex}, "public_key_hex"},
 	}
 	for _, tc := range bad {

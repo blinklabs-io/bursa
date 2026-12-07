@@ -483,7 +483,7 @@ func buildAuthorizedKey(
 				k.Caller,
 			)
 		}
-		if k.Ed25519PubkeyHex != "" || k.PublicKeyHex == "" {
+		if k.Ed25519PubkeyHex != "" {
 			hexKey, field = k.Ed25519PubkeyHex, "ed25519_pubkey_hex"
 		}
 	case signkey.AlgorithmMLDSA65:
