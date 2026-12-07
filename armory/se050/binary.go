@@ -27,7 +27,7 @@ const (
 	memPersistent = 0x01
 
 	// freeMemoryCap is the largest value the applet reports. It reports
-	// 0x7FFF when 32768 or more bytes are free (applet versions up to 7.2).
+	// 0x7FFF when 32768 or more bytes are free (AN12413, GetFreeMemory).
 	freeMemoryCap = 0x7fff
 
 	// maxBinaryChunk keeps each read or write within a short APDU: object
