@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 // adminDomain separates host signatures over provisioning and wipe requests
@@ -334,8 +335,22 @@ func handleEncryptedAdmin[Req any, P interface {
 				)
 				return
 			}
+			if s.adminFailuresSpent() {
+				http.Error(
+					w,
+					errAdminFailuresBusy.Error(),
+					http.StatusBadRequest,
+				)
+				return
+			}
+			// a request whose challenge is not valid fails before any
+			// key-exchange or chip work and is not counted
+			worked := s.validateChallenge(request.Challenge) == nil
 			body, err = s.openAdminRequest(route, request)
 			if err != nil {
+				if worked {
+					s.countAdminFailure()
+				}
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
@@ -408,4 +423,28 @@ func (s *Service) authorizeAdmin(route string, req hostAuthed) error {
 		a.Challenge,
 		AdminBinding(route, canonical, a.Challenge),
 	)
+}
+
+// adminFailuresSpent reports whether adminFailureBurst encrypted admin
+// requests have failed within the current window.
+func (s *Service) adminFailuresSpent() bool {
+	now := s.clock()
+	if s.adminFailWindow.IsZero() || now.Before(s.adminFailWindow) ||
+		now.Sub(s.adminFailWindow) >= adminFailureWindow {
+		s.adminFailWindow = time.Time{}
+		s.adminFailCount = 0
+	}
+
+	return s.adminFailCount >= adminFailureBurst
+}
+
+// countAdminFailure records an encrypted admin request that failed after its
+// challenge was found valid.
+func (s *Service) countAdminFailure() {
+	if s.adminFailWindow.IsZero() {
+		s.adminFailWindow = s.clock()
+	}
+	if s.adminFailCount < adminFailureBurst {
+		s.adminFailCount++
+	}
 }
