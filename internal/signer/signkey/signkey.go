@@ -17,9 +17,12 @@
 package signkey
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"errors"
 	"fmt"
 
+	"filippo.io/edwards25519"
 	// ML-DSA is provided by circl because the standard library's crypto/mldsa
 	// requires Go 1.27. Swap this import for crypto/mldsa once the module's
 	// minimum Go version is 1.27.
@@ -57,7 +60,10 @@ func (v mldsa65Verifier) Verify(msg, sig []byte) bool {
 
 func (mldsa65Verifier) SignatureSize() int { return mldsa65.SignatureSize }
 
-// NewEd25519 returns a verifier for a 32-byte Ed25519 public key.
+// NewEd25519 returns a verifier for a 32-byte Ed25519 public key. The key must
+// be a canonical encoding of a point on the curve outside the small-order
+// subgroup: crypto/ed25519.Verify accepts small-order keys, and signatures
+// for them can be forged without a private key.
 func NewEd25519(pub ed25519.PublicKey) (Verifier, error) {
 	if len(pub) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf(
@@ -65,6 +71,18 @@ func NewEd25519(pub ed25519.PublicKey) (Verifier, error) {
 			ed25519.PublicKeySize,
 			len(pub),
 		)
+	}
+	p, err := new(edwards25519.Point).SetBytes(pub)
+	if err != nil {
+		return nil, fmt.Errorf("ed25519 public key: %w", err)
+	}
+	if !bytes.Equal(p.Bytes(), pub) {
+		return nil, errors.New("ed25519 public key is not canonically encoded")
+	}
+	if new(edwards25519.Point).MultByCofactor(p).Equal(
+		edwards25519.NewIdentityPoint(),
+	) == 1 {
+		return nil, errors.New("ed25519 public key is a small-order point")
 	}
 	return ed25519Verifier{pub: append(ed25519.PublicKey(nil), pub...)}, nil
 }

@@ -19,6 +19,7 @@ import (
 	"crypto/rand"
 	"testing"
 
+	"filippo.io/edwards25519"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
@@ -62,5 +63,47 @@ func TestEd25519KeyLength(t *testing.T) {
 	}
 	if !v.Verify([]byte("m"), ed25519.Sign(priv, []byte("m"))) {
 		t.Fatal("valid signature rejected")
+	}
+}
+
+// TestEd25519RejectsWeakKeys checks that small-order and non-canonical public
+// keys fail construction. crypto/ed25519.Verify accepts them, and a forger who
+// knows the key is small-order can make signatures that verify for any message
+// without a private key.
+func TestEd25519RejectsWeakKeys(t *testing.T) {
+	t.Parallel()
+	identity := make([]byte, 32)
+	identity[0] = 1
+	// The identity key verifies R = B, s = 1 for every message.
+	forged := make([]byte, 64)
+	copy(forged[:32], edwards25519.NewGeneratorPoint().Bytes())
+	forged[32] = 1
+	if !ed25519.Verify(identity, []byte("any message"), forged) {
+		t.Fatal("precondition: identity key no longer verifies forged signature")
+	}
+	// y = p, a non-canonical encoding of y = 0 (an order-4 point).
+	nonCanonical := []byte{
+		0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+		0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+		0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+		0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,
+	}
+	// y = 2^255 - 18, a non-canonical encoding of y = 1 (the identity).
+	nonCanonicalIdentity := append([]byte(nil), nonCanonical...)
+	nonCanonicalIdentity[0] = 0xee
+	cases := map[string][]byte{
+		"identity":               identity,
+		"all-zero (order 4)":     make([]byte, 32),
+		"non-canonical y=p":      nonCanonical,
+		"non-canonical identity": nonCanonicalIdentity,
+		"not on curve": {
+			0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		},
+	}
+	for name, pub := range cases {
+		if _, err := NewEd25519(pub); err == nil {
+			t.Errorf("%s: key accepted", name)
+		}
 	}
 }
