@@ -108,7 +108,10 @@ func (c *Client) AnswerWindows(
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
-	for _, table := range []string{"governance_proposal", "epoch"} {
+	for _, table := range []string{
+		"governance_proposal", "governance_proposal_drop", "epoch",
+		"transaction",
+	} {
 		ok, err := sqliteHasTable(ctx, db, table)
 		if err != nil {
 			return nil, err
@@ -192,12 +195,19 @@ func readAnswerProposal(
 	ref GovActionRef,
 ) (answerProposal, bool, error) {
 	var p answerProposal
+	// Dingo keeps a proposal's drop epoch in the governance_proposal_drop
+	// companion table. The submitting transaction's position is read from the
+	// transaction table, the same column the certificate events are ordered
+	// by; Dingo's governance_proposal_order holds a snapshot sequence position
+	// instead for an imported proposal, which is not comparable with it.
 	err := db.QueryRowContext(ctx, `
-SELECT expires_epoch, enacted_epoch, ratified_epoch, expired_epoch,
-       dropped_epoch, added_slot, tx_index
-FROM governance_proposal
-WHERE tx_hash = ? AND action_index = ? AND deleted_slot IS NULL
-ORDER BY id DESC
+SELECT p.expires_epoch, p.enacted_epoch, p.ratified_epoch, p.expired_epoch,
+       d.dropped_epoch, p.added_slot,
+       (SELECT tx.block_index FROM "transaction" tx WHERE tx.hash = p.tx_hash)
+FROM governance_proposal p
+LEFT JOIN governance_proposal_drop d ON d.proposal_id = p.id
+WHERE p.tx_hash = ? AND p.action_index = ? AND p.deleted_slot IS NULL
+ORDER BY p.id DESC
 LIMIT 1`, ref.TxHash[:], ref.Index).Scan(
 		&p.expires, &p.enacted, &p.ratified, &p.expired, &p.dropped,
 		&p.slot, &p.txIndex,

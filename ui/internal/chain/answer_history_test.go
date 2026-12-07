@@ -22,10 +22,13 @@ import (
 	"testing"
 )
 
-// The tables mirror the subset of Dingo's metadata schema AnswerWindows reads.
+// The tables mirror the subset of Dingo's metadata schema AnswerWindows reads,
+// as Dingo's sqlite migrations create it: a proposal's drop epoch lives in the
+// governance_proposal_drop companion table, and its transaction's position in
+// the transaction table.
 var answerSchema = []string{
 	`CREATE TABLE governance_proposal (
-		id integer PRIMARY KEY,
+		id integer PRIMARY KEY AUTOINCREMENT,
 		tx_hash blob NOT NULL,
 		action_index integer NOT NULL,
 		proposed_epoch integer NOT NULL,
@@ -33,10 +36,13 @@ var answerSchema = []string{
 		enacted_epoch integer,
 		ratified_epoch integer,
 		expired_epoch integer,
-		dropped_epoch integer,
-		tx_index integer,
 		added_slot integer NOT NULL,
 		deleted_slot integer
+	)`,
+	`CREATE TABLE governance_proposal_drop (
+		proposal_id integer PRIMARY KEY,
+		dropped_epoch integer,
+		dropped_slot integer
 	)`,
 	`CREATE TABLE epoch (
 		id integer PRIMARY KEY,
@@ -44,10 +50,27 @@ var answerSchema = []string{
 		start_slot integer NOT NULL,
 		length_in_slots integer NOT NULL
 	)`,
-	`CREATE TABLE "transaction" (id integer PRIMARY KEY, block_index integer)`,
-	`CREATE TABLE certs (id integer PRIMARY KEY, transaction_id integer, cert_index integer)`,
+	`CREATE TABLE "transaction" (
+		id integer PRIMARY KEY AUTOINCREMENT,
+		hash blob,
+		slot integer,
+		block_index integer
+	)`,
+	`CREATE UNIQUE INDEX idx_transaction_hash ON "transaction"(hash)`,
+	`CREATE TABLE certs (
+		id integer PRIMARY KEY AUTOINCREMENT,
+		transaction_id integer,
+		cert_index integer
+	)`,
 	`CREATE TABLE account_import_baseline (
-		credential_tag integer, staking_key blob, active boolean, added_slot integer
+		credential_tag integer NOT NULL DEFAULT 0,
+		staking_key blob NOT NULL,
+		pool blob,
+		drep blob,
+		drep_type integer DEFAULT 0,
+		active numeric NOT NULL DEFAULT true,
+		added_slot integer NOT NULL DEFAULT 0,
+		PRIMARY KEY (credential_tag, staking_key)
 	)`,
 }
 
@@ -68,7 +91,6 @@ type answerFixture struct {
 	t      *testing.T
 	db     *sql.DB
 	client *Client
-	nextID int
 }
 
 func newAnswerFixture(t *testing.T) *answerFixture {
@@ -128,17 +150,51 @@ type fixtureProposal struct {
 	deletedSlot any
 }
 
+// insert runs an INSERT and returns the new row's id.
+func (f *answerFixture) insert(q string, args ...any) int64 {
+	f.t.Helper()
+	res, err := f.db.Exec(q, args...)
+	if err != nil {
+		f.t.Fatalf("%s: %v", q, err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		f.t.Fatalf("%s: last insert id: %v", q, err)
+	}
+	return id
+}
+
+// proposal records a governance action. Its submitting transaction is
+// recorded with its index in the block when txIdx is set, and left out of
+// the transaction table, as for a snapshot-imported action, when it is not.
 func (f *answerFixture) proposal(p fixtureProposal) {
 	f.t.Helper()
 	if p.slot == nil {
 		p.slot = 1100
 	}
-	f.exec(`INSERT INTO governance_proposal
+	id := f.insert(`INSERT INTO governance_proposal
 		(tx_hash, action_index, proposed_epoch, expires_epoch, enacted_epoch,
-		 ratified_epoch, dropped_epoch, tx_index, added_slot, deleted_slot)
-		VALUES (?, ?, 500, ?, ?, ?, ?, ?, ?, ?)`,
+		 ratified_epoch, added_slot, deleted_slot)
+		VALUES (?, ?, 500, ?, ?, ?, ?, ?)`,
 		p.action.TxHash[:], p.action.Index, p.expires, p.enacted, p.ratified,
-		p.dropped, p.txIdx, p.slot, p.deletedSlot)
+		p.slot, p.deletedSlot)
+	if p.dropped != nil {
+		f.exec(`INSERT INTO governance_proposal_drop
+			(proposal_id, dropped_epoch, dropped_slot) VALUES (?, ?, ?)`,
+			id, p.dropped, p.slot)
+	}
+	if p.txIdx != nil {
+		f.exec(`INSERT OR IGNORE INTO "transaction" (hash, slot, block_index)
+			VALUES (?, ?, ?)`, p.action.TxHash[:], p.slot, p.txIdx)
+	}
+}
+
+// tx records a transaction at a position: its slot and its index in the
+// block. It returns the transaction's id.
+func (f *answerFixture) tx(slot, blockIndex int) int64 {
+	f.t.Helper()
+	return f.insert(`INSERT INTO "transaction" (slot, block_index) VALUES (?, ?)`,
+		slot, blockIndex)
 }
 
 // event records a registration or deregistration certificate at a position:
@@ -149,12 +205,24 @@ func (f *answerFixture) event(
 	slot, blockIndex, certIndex int,
 ) {
 	f.t.Helper()
-	f.nextID++
-	f.exec(`INSERT INTO "transaction" (id, block_index) VALUES (?, ?)`, f.nextID, blockIndex)
-	f.exec(`INSERT INTO certs (id, transaction_id, cert_index) VALUES (?, ?, ?)`, f.nextID, f.nextID, certIndex)
+	f.certEvent(table, cred, slot, f.tx(slot, blockIndex), certIndex)
+}
+
+// certEvent records a registration or deregistration certificate at a given
+// index in an already recorded transaction.
+func (f *answerFixture) certEvent(
+	table string,
+	cred [28]byte,
+	slot int,
+	txID int64,
+	certIndex int,
+) {
+	f.t.Helper()
+	certID := f.insert(`INSERT INTO certs (transaction_id, cert_index) VALUES (?, ?)`,
+		txID, certIndex)
 	f.exec(`INSERT INTO `+table+`
 		(credential_tag, staking_key, added_slot, certificate_id) VALUES (0, ?, ?, ?)`,
-		cred[:], slot, f.nextID)
+		cred[:], slot, certID)
 }
 
 func (f *answerFixture) window(
@@ -386,7 +454,8 @@ func TestAnswerWindowsReportsIncompleteHistory(t *testing.T) {
 			name: "history imported after the action was submitted",
 			setup: func(f *answerFixture) {
 				f.proposal(fixtureProposal{action: act, expires: 502, slot: 1100, txIdx: 5})
-				f.exec(`INSERT INTO account_import_baseline VALUES (0, ?, TRUE, 1500)`, cred[:])
+				f.exec(`INSERT INTO account_import_baseline
+					(credential_tag, staking_key, active, added_slot) VALUES (0, ?, TRUE, 1500)`, cred[:])
 			},
 		},
 		{
@@ -416,7 +485,8 @@ func TestAnswerWindowsUsesAnImportBaselineBeforeTheAction(t *testing.T) {
 	act := answerAction(1)
 	f := newAnswerFixture(t)
 	f.proposal(fixtureProposal{action: act, expires: 502, slot: 1100, txIdx: 5})
-	f.exec(`INSERT INTO account_import_baseline VALUES (0, ?, TRUE, 500)`, cred[:])
+	f.exec(`INSERT INTO account_import_baseline
+		(credential_tag, staking_key, active, added_slot) VALUES (0, ?, TRUE, 500)`, cred[:])
 	w, ok, err := f.window(cred, act)
 	if err != nil || !ok || !w.Registered {
 		t.Fatalf("window = %+v (found %v, err %v), want registered", w, ok, err)
