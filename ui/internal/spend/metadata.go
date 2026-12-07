@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	apollo "github.com/Salvionied/apollo/v2"
 	"github.com/blinklabs-io/bursa/ui/internal/wallet"
@@ -42,6 +43,9 @@ type MetadataRequest struct {
 	Value                    lcommon.TransactionMetadatum
 	Signer                   SignerKind
 	ExpectedSignerCredential [28]byte
+	// InvalidHereafter is the transaction's validity upper bound (body field 3):
+	// the first slot at which it is no longer valid. Zero sets none.
+	InvalidHereafter uint64
 }
 
 // WalletCredential returns the key hash of the active wallet's key of the given
@@ -125,6 +129,12 @@ func (s *Service) BuildMetadata(
 			ErrInvalidRequest,
 		)
 	}
+	if req.InvalidHereafter > math.MaxInt64 {
+		return Preview{}, fmt.Errorf(
+			"%w: validity upper bound out of range",
+			ErrInvalidRequest,
+		)
+	}
 	credential, err := walletCredential(acct, req.Signer)
 	if err != nil {
 		return Preview{}, err
@@ -138,9 +148,14 @@ func (s *Service) BuildMetadata(
 		acct,
 		[]lcommon.Blake2b224{credential},
 		func(next *apollo.Apollo) (*apollo.Apollo, error) {
-			return next.SetShelleyMetadata(
+			next = next.SetShelleyMetadata(
 				map[uint64]any{req.Label: req.Value},
-			), nil
+			)
+			if req.InvalidHereafter != 0 {
+				//nolint:gosec // G115: req.InvalidHereafter was checked to be <= math.MaxInt64 above.
+				next = next.SetTtl(int64(req.InvalidHereafter))
+			}
+			return next, nil
 		},
 	)
 	if err != nil {

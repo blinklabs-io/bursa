@@ -39,6 +39,7 @@ import (
 	"github.com/blinklabs-io/bursa/ui/internal/api"
 	"github.com/blinklabs-io/bursa/ui/internal/cardanonet"
 	"github.com/blinklabs-io/bursa/ui/internal/chain"
+	"github.com/blinklabs-io/bursa/ui/internal/cip204"
 	"github.com/blinklabs-io/bursa/ui/internal/connector"
 	"github.com/blinklabs-io/bursa/ui/internal/contacts"
 	"github.com/blinklabs-io/bursa/ui/internal/dex"
@@ -534,6 +535,10 @@ func Boot(ctx context.Context, cfg Config) (*App, error) {
 	surveySvc := survey.NewService(chainClient, cfg.Network)
 	surveySvc.SetBuilder(spendSvc)
 
+	// CIP-204 holder answers are checked against the embedded node's ledger
+	// history and built into a metadata transaction by the wallet's spend service.
+	answerSvc := cip204.NewService(spendSvc, cip204.FromNode(chainClient))
+
 	// Bind the control-surface listener BEFORE starting the node so an
 	// OS-assigned port (127.0.0.1:0) is known to the caller the moment Boot
 	// returns — the mobile WebView needs the concrete port to load the SPA.
@@ -629,6 +634,7 @@ func Boot(ctx context.Context, cfg Config) (*App, error) {
 		api.WithScriptMigration(migrateScripts),
 		api.WithActivity(activitySvc),
 		api.WithSurveys(surveySvc),
+		api.WithGovernanceAnswers(answerSvc),
 		api.WithExternalHandleResolver(handle.NewAPIResolver()),
 	}
 	if cfg.ConnectorEnabled {
