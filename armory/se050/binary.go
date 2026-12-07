@@ -147,7 +147,8 @@ func (se *SE050) ReadBinary(id uint32) ([]byte, error) {
 }
 
 // FreeMemory returns the available persistent memory in bytes, as reported
-// by the applet.
+// by the applet. The applet caps the value at 0x7FFF, which is a lower bound;
+// FormatFreeMemory reports it as one.
 func (se *SE050) FreeMemory() (uint16, error) {
 	res, err := se.call(
 		insMgmt,
