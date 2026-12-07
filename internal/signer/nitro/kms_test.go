@@ -10,7 +10,10 @@ package nitro
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -115,4 +118,51 @@ func TestKMSProxyHTTPClientIgnoresEnvironmentProxy(t *testing.T) {
 	proxy, err := transport.Proxy(request)
 	require.NoError(t, err)
 	require.Nil(t, proxy)
+}
+
+func dialKMSClientTLS(
+	t *testing.T,
+	serverCurves []tls.CurveID,
+) (*tls.ConnectionState, error) {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(
+		func(http.ResponseWriter, *http.Request) {},
+	))
+	srv.TLS = &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: serverCurves,
+	}
+	srv.StartTLS()
+	defer srv.Close()
+
+	client := NewKMSProxyHTTPClient(DefaultKMSProxyPort)
+	transport, ok := client.Transport.(*http.Transport)
+	require.True(t, ok)
+	require.NotNil(t, transport.TLSClientConfig)
+	cfg := transport.TLSClientConfig.Clone()
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	cfg.RootCAs = pool
+
+	conn, err := tls.Dial("tcp", srv.Listener.Addr().String(), cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close() //nolint:errcheck // test connection
+	state := conn.ConnectionState()
+	return &state, nil
+}
+
+func TestKMSProxyHTTPClientRequiresHybridPQTLS(t *testing.T) {
+	t.Parallel()
+	state, err := dialKMSClientTLS(t, []tls.CurveID{tls.X25519MLKEM768})
+	require.NoError(t, err)
+	require.Equal(t, uint16(tls.VersionTLS13), state.Version)
+	require.Equal(t, tls.X25519MLKEM768, state.CurveID)
+}
+
+func TestKMSProxyHTTPClientRejectsClassicalOnlyTLS(t *testing.T) {
+	t.Parallel()
+	_, err := dialKMSClientTLS(t, []tls.CurveID{tls.X25519})
+	require.Error(t, err)
 }

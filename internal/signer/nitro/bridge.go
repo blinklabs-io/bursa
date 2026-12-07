@@ -10,6 +10,7 @@ package nitro
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -42,7 +43,10 @@ func KMSEndpoint(region string) (string, error) {
 }
 
 // NewKMSProxyHTTPClient routes enclave-side AWS SDK connections to the parent
-// vsock proxy. TLS still terminates at AWS KMS.
+// vsock proxy. TLS still terminates at AWS KMS. The session must negotiate
+// hybrid post-quantum key exchange (X25519MLKEM768) over TLS 1.3, so the KMS
+// response carrying the RSA-wrapped data key is never sent under a classical
+// key exchange; the handshake fails closed otherwise.
 func NewKMSProxyHTTPClient(port uint32) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// An environment proxy would send a CONNECT request into the raw vsock
@@ -50,6 +54,10 @@ func NewKMSProxyHTTPClient(port uint32) *http.Client {
 	transport.Proxy = nil
 	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return DialVsockContext(ctx, parentCID, port)
+	}
+	transport.TLSClientConfig = &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
 	}
 	transport.DisableKeepAlives = true
 	return &http.Client{Transport: transport, Timeout: 30 * time.Second}
