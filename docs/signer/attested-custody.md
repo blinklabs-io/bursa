@@ -564,12 +564,12 @@ The import runs in three steps.
    image), and that the token carries both nonces. It builds nothing, and sends
    nothing, if any check fails.
 3. The request. The client seals the key and the profile list to the workload's
-   key with X25519, HKDF-SHA-256 and XChaCha20-Poly1305, the construction of the
-   Armory provisioning channel. The HKDF salt and the AEAD additional data are a
-   binding over the protocol version, the route, the challenge, the token nonce,
-   both X25519 public keys, the KMS key name and the sorted profile names. The
-   authority signs, with Ed25519, a digest of that binding and the SHA-256 of the
-   ciphertext, as Nitro provisioning signs its binding.
+   key with X25519, HKDF-SHA-256 and XChaCha20-Poly1305. The HKDF salt and the
+   AEAD additional data are a binding over the protocol version, the route, the
+   challenge, the token nonce, both X25519 public keys, the KMS key name and the
+   sorted profile names. The authority signs, with Ed25519, a digest of that
+   binding and the SHA-256 of the ciphertext, as Nitro provisioning signs its
+   binding.
 
 #### Several pool keys in one workload
 

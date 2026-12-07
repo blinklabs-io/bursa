@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/blinklabs-io/bursa/armory/profile"
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 type adminChannelFixture struct {
@@ -203,5 +204,79 @@ func TestIdentityProofSignatureCoversKEMPublicKey(t *testing.T) {
 			substituted.KEMPublicKey),
 	) {
 		t.Fatal("identity binding does not depend on the ML-KEM key")
+	}
+}
+
+// TestAdminChannelKeyNeedsBothSharedSecrets forges a request as an adversary
+// who has broken one of the two exchanges and holds the whole public
+// transcript. The device must reject both forgeries and accept the request
+// sealed under both secrets.
+func TestAdminChannelKeyNeedsBothSharedSecrets(t *testing.T) {
+	t.Parallel()
+
+	f := newAdminChannelFixture(t)
+	sealed := f.seal(t, []byte(`{"cold_key_id":1}`))
+
+	devicePublic, err := ecdh.X25519().NewPublicKey(f.proof.EncryptionPublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x25519Shared, err := f.hostPrivate.ECDH(devicePublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kemPrivate, err := deriveAdminKEM(
+		f.s.challengeKey, f.route, f.req.Challenge, f.req.HostPublicKey,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kemShared, err := kemPrivate.Decapsulate(sealed.KEMCiphertext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := IdentityBinding(
+		f.req,
+		f.proof.PublicKey,
+		f.proof.EncryptionPublicKey,
+		f.proof.KEMPublicKey,
+	)
+	plain := []byte(`{"cold_key_id":2}`)
+	forge := func(shared, kem []byte) EncryptedAdminRequest {
+		t.Helper()
+		key, err := deriveAdminChannelKey(
+			shared, kem, sealed.KEMCiphertext, binding,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aead, err := chacha20poly1305.NewX(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged := sealed
+		forged.Ciphertext = aead.Seal(nil, sealed.Nonce, plain, binding)
+		return forged
+	}
+
+	for name, req := range map[string]EncryptedAdminRequest{
+		"X25519 secret only": forge(x25519Shared, nil),
+		"ML-KEM secret only": forge(nil, kemShared),
+	} {
+		if _, err := f.s.openAdminRequest(f.route, req); err == nil ||
+			!strings.Contains(err.Error(), "invalid encrypted admin request") {
+			t.Fatalf("%s: err = %v, want invalid encrypted admin request",
+				name, err)
+		}
+	}
+
+	// Control: the same forgery under both secrets opens, so the rejections
+	// above came from the missing secret.
+	got, err := f.s.openAdminRequest(f.route, forge(x25519Shared, kemShared))
+	if err != nil {
+		t.Fatalf("both secrets: %v", err)
+	}
+	if !bytes.Equal(got, plain) {
+		t.Fatalf("opened %q, want %q", got, plain)
 	}
 }
