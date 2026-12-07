@@ -132,37 +132,39 @@ func TestVerificationKeyEnvelopeTypes(t *testing.T) {
 	// still accepted.
 	accepted := []struct {
 		name string
-		run  func() error
+		run  func(t *testing.T) error
 	}{
-		{"stake", func() error {
+		{"stake", func(t *testing.T) error {
 			return RunCertStakeRegistration(stake, out("ok1"), nil)
 		}},
-		{"drep", func() error {
+		{"drep", func(t *testing.T) error {
 			return RunCertDRepRegistration(drep, out("ok2"), 1, "", "")
 		}},
-		{"drep shelley name", func() error {
-			f := vkey("drep2.vkey", "DRepVerificationKeyShelley_ed25519",
+		{"drep shelley name", func(t *testing.T) error {
+			f := createTestVkeyFile(t, dir, "drep2.vkey",
+				"DRepVerificationKeyShelley_ed25519", "test",
 				testDRepVKeyCborHex)
 			return RunCertDRepRegistration(f, out("ok3"), 1, "", "")
 		}},
-		{"committee", func() error {
+		{"committee", func(t *testing.T) error {
 			return RunCertCommitteeHotAuth(ccCold, ccHot, out("ok4"))
 		}},
-		{"pool shelley name", func() error {
-			f := vkey("pool2.vkey", "StakePoolVerificationKeyShelley_ed25519",
+		{"pool shelley name", func(t *testing.T) error {
+			f := createTestVkeyFile(t, dir, "pool2.vkey",
+				"StakePoolVerificationKeyShelley_ed25519", "test",
 				testColdVKeyCborHex)
 			return RunCertPoolRetirement(f, out("ok5"), 1)
 		}},
-		{"opcert", func() error {
+		{"opcert", func(t *testing.T) error {
 			return RunCertOpCert(kes, coldSkey, out("ok6"), 1, 1)
 		}},
-		{"address enterprise", func() error {
+		{"address enterprise", func(t *testing.T) error {
 			return RunAddressEnterprise("", payment, "mainnet")
 		}},
 	}
 	for _, tt := range accepted {
 		t.Run("accepts "+tt.name, func(t *testing.T) {
-			require.NoError(t, tt.run())
+			require.NoError(t, tt.run(t))
 		})
 	}
 }
