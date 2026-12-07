@@ -212,6 +212,9 @@ func TestKMSProxyHTTPClientRejectsClassicalOnlyTLS(t *testing.T) {
 	// wrapping the alert; tls.AlertError is only returned on QUIC.
 	var opErr *net.OpError
 	require.ErrorAs(t, err, &opErr)
+	if opErr == nil {
+		t.Fatal("expected a non-nil *net.OpError")
+	}
 	require.Equal(t, "remote error", opErr.Op)
 	require.EqualError(t, opErr.Err, tls.AlertError(alertHandshakeFailure).Error())
 }
