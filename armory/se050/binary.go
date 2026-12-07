@@ -26,6 +26,10 @@ const (
 
 	memPersistent = 0x01
 
+	// freeMemoryCap is the largest value the applet reports. It reports
+	// 0x7FFF when 32768 or more bytes are free (AN12413, GetFreeMemory).
+	freeMemoryCap = 0x7fff
+
 	// maxBinaryChunk keeps each read or write within a short APDU: object
 	// ID (6), offset (4), file length (4) and data (3 + 224) TLVs total 241
 	// of 255 data bytes. Records up to this size are written in one APDU.
@@ -143,7 +147,8 @@ func (se *SE050) ReadBinary(id uint32) ([]byte, error) {
 }
 
 // FreeMemory returns the available persistent memory in bytes, as reported
-// by the applet.
+// by the applet. The applet caps the value at 0x7FFF, which is a lower bound;
+// FormatFreeMemory reports it as one.
 func (se *SE050) FreeMemory() (uint16, error) {
 	res, err := se.call(
 		insMgmt,
@@ -161,4 +166,14 @@ func (se *SE050) FreeMemory() (uint16, error) {
 	}
 
 	return be16(res), nil
+}
+
+// FormatFreeMemory describes a FreeMemory value. The applet caps the value at
+// 0x7FFF, so a capped value is a lower bound, not an exact figure.
+func FormatFreeMemory(n uint16) string {
+	if n >= freeMemoryCap {
+		return fmt.Sprintf("at least %d bytes", freeMemoryCap)
+	}
+
+	return fmt.Sprintf("%d bytes", n)
 }
