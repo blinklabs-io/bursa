@@ -1035,3 +1035,26 @@ func TestNewKeySealerWarnsOnClassicalRecipient(t *testing.T) {
 		t.Fatalf("no warning naming the classical recipient: %q", out)
 	}
 }
+
+func TestNewKeySealerIgnoresRecipientComments(t *testing.T) {
+	t.Parallel()
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "age-identity.txt")
+	if err := os.WriteFile(path, []byte(id.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	if _, err := NewKeySealer(
+		[]string{"# backup key", id.Recipient().String()},
+		path,
+		slog.New(slog.NewTextHandler(&logs, nil)),
+	); err != nil {
+		t.Fatalf("NewKeySealer: %v", err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("comment entry reported as a recipient: %s", logs.String())
+	}
+}
