@@ -174,3 +174,39 @@ func TestEncryptedAdminInvalidChallengeNotCountedAgainstFailureBudget(
 		t.Fatalf("valid request after unissued challenges: %d %s", code, body)
 	}
 }
+
+// An encrypted request that opens but fails admin authentication still spends
+// the failure budget: each one ran the key exchange and the chip lookup.
+func TestEncryptedAdminUnauthorizedCountedAgainstFailureBudget(t *testing.T) {
+	t.Parallel()
+
+	s, _ := newHostAuthService(t)
+	unsigned := func() []byte {
+		// each request takes identity proofs; keep that separate limit
+		// out of the way so only the admin failure budget is exercised
+		s.mu.Lock()
+		s.proofCount = 0
+		s.mu.Unlock()
+
+		return encryptAdminTestRequest(
+			t,
+			s,
+			RouteProvisionCold,
+			jsonOf(t, requestFor(t, s, RouteProvisionCold)),
+		)
+	}
+
+	for range adminFailureBurst {
+		code, body := rawPost(s.Handler(), RouteProvisionCold, unsigned())
+		if code != http.StatusBadRequest ||
+			!strings.Contains(string(body), errHostKeyUnknown.Error()) {
+			t.Fatalf("unsigned request within budget: %d %s", code, body)
+		}
+	}
+
+	code, body := rawPost(s.Handler(), RouteProvisionCold, unsigned())
+	if code != http.StatusBadRequest ||
+		!strings.Contains(string(body), errAdminFailuresBusy.Error()) {
+		t.Fatalf("unsigned request over failure budget: %d %s", code, body)
+	}
+}

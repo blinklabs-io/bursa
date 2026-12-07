@@ -359,6 +359,9 @@ func handleEncryptedAdmin[Req any, P interface {
 
 		var req Req
 		if err = decodeSecretRequest(body, P(&req)); err != nil {
+			if encrypted {
+				s.countAdminFailure()
+			}
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -378,6 +381,11 @@ func handleEncryptedAdmin[Req any, P interface {
 		defer func() { s.caller = caller{} }()
 
 		if err = s.authorizeAdmin(route, P(&req)); err != nil {
+			// an opened request that fails authentication cost the
+			// same key-exchange and chip work as one that fails to open
+			if encrypted {
+				s.countAdminFailure()
+			}
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
