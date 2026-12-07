@@ -99,11 +99,11 @@ func masterKeys(cfg *config.Config, logger *slog.Logger) ([]skeys.MasterKey, err
 		keys = append(keys, kms.NewMasterKeyFromArn(v, nil, ""))
 	}
 	if cfg.Age.Recipients != "" {
-		warnClassicalAgeRecipients(logger, splitEntries(cfg.Age.Recipients))
 		ageKeys, err := age.MasterKeysFromRecipients(cfg.Age.Recipients)
 		if err != nil {
 			return nil, fmt.Errorf("invalid age recipients: %w", err)
 		}
+		warnClassicalAgeRecipients(logger, splitEntries(cfg.Age.Recipients))
 		for _, k := range ageKeys {
 			keys = append(keys, k)
 		}
@@ -123,7 +123,7 @@ func warnClassicalAgeRecipients(logger *slog.Logger, recipients []string) {
 			continue
 		}
 		logger.Warn(
-			"age recipient is not post-quantum: wallet data sealed to it can be decrypted later by an adversary able to break X25519; use an age1pq1 recipient",
+			"age recipient is not a post-quantum hybrid (age1pq1) recipient: wallet data sealed to it may be decrypted later by a quantum adversary",
 			"recipient", r,
 		)
 	}

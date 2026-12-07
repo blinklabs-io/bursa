@@ -203,3 +203,14 @@ func TestMasterKeysDoesNotWarnOnHybridAgeRecipient(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, buf.String())
 }
+
+func TestMasterKeysDoesNotWarnOnMalformedAgeRecipient(t *testing.T) {
+	t.Parallel()
+	logger, buf := captureLogger()
+	_, err := masterKeys(&config.Config{
+		Age: config.AgeConfig{Recipients: "age1notarecipient"},
+	}, logger)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrNoMasterKey)
+	require.Empty(t, buf.String(), "a rejected recipient is not reported as classical")
+}

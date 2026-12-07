@@ -20,9 +20,8 @@ import "strings"
 const agePostQuantumPrefix = "age1pq1"
 
 // ClassicalAgeRecipients returns the entries of recipients that are not
-// post-quantum hybrid (age1pq1...) recipients: X25519 and SSH recipients,
-// whose ciphertext a future quantum adversary could open. Entries are
-// trimmed and blank ones skipped.
+// post-quantum hybrid (age1pq1...) recipients: X25519, SSH, and plugin
+// recipients. Entries are trimmed and blank ones skipped.
 func ClassicalAgeRecipients(recipients []string) []string {
 	var out []string
 	for _, r := range recipients {

@@ -93,7 +93,7 @@ type KeySealer struct {
 	identities []age.Identity
 }
 
-// NewKeySealer parses age recipients (age1... strings) and the identity file
+// NewKeySealer parses age recipients and the identity file
 // at identityFile. Both are required: the recipients seal staged keys, the
 // identities open installed ones.
 func NewKeySealer(
@@ -116,7 +116,7 @@ func NewKeySealer(
 	}
 	for _, r := range config.ClassicalAgeRecipients(recipients) {
 		logger.Warn(
-			"kesagent: age recipient is not post-quantum: staged KES keys sealed to it can be decrypted later by an adversary able to break X25519; use an age1pq1 recipient",
+			"kesagent: age recipient is not a post-quantum hybrid (age1pq1) recipient: staged KES keys sealed to it may be decrypted later by a quantum adversary",
 			"recipient", r,
 		)
 	}
