@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -123,19 +124,28 @@ func TestKMSProxyHTTPClientIgnoresEnvironmentProxy(t *testing.T) {
 
 // getThroughKMSClientTransport sends one request through a clone of the
 // production KMS transport, with only the vsock dialer replaced by a TCP dial to
-// a local TLS 1.3 server that offers serverCurves.
+// a local TLS 1.3 server that offers serverCurves. It also returns the key
+// exchange groups the client offered in its ClientHello.
 func getThroughKMSClientTransport(
 	t *testing.T,
 	serverCurves []tls.CurveID,
-) (*http.Response, error) {
+) (*http.Response, []tls.CurveID, error) {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(
 		func(http.ResponseWriter, *http.Request) {},
 	))
 	srv.EnableHTTP2 = true
+	offered := make(chan []tls.CurveID, 1)
 	srv.TLS = &tls.Config{
 		MinVersion:       tls.VersionTLS13,
 		CurvePreferences: serverCurves,
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			select {
+			case offered <- slices.Clone(hello.SupportedCurves):
+			default:
+			}
+			return nil, nil
+		},
 	}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -163,20 +173,26 @@ func getThroughKMSClientTransport(
 	)
 	require.NoError(t, err)
 	response, err := client.Do(request)
+	var clientCurves []tls.CurveID
+	select {
+	case clientCurves = <-offered:
+	default:
+	}
 	if err != nil {
-		return nil, err
+		return nil, clientCurves, err
 	}
 	t.Cleanup(func() { _ = response.Body.Close() })
-	return response, nil
+	return response, clientCurves, nil
 }
 
 func TestKMSProxyHTTPClientRequiresHybridPQTLS(t *testing.T) {
 	t.Parallel()
-	response, err := getThroughKMSClientTransport(
+	response, offered, err := getThroughKMSClientTransport(
 		t,
 		[]tls.CurveID{tls.X25519MLKEM768},
 	)
 	require.NoError(t, err)
+	require.Equal(t, []tls.CurveID{tls.X25519MLKEM768}, offered)
 	require.NotNil(t, response.TLS)
 	require.Equal(t, uint16(tls.VersionTLS13), response.TLS.Version)
 	require.Equal(t, tls.X25519MLKEM768, response.TLS.CurveID)
@@ -185,6 +201,20 @@ func TestKMSProxyHTTPClientRequiresHybridPQTLS(t *testing.T) {
 
 func TestKMSProxyHTTPClientRejectsClassicalOnlyTLS(t *testing.T) {
 	t.Parallel()
-	_, err := getThroughKMSClientTransport(t, []tls.CurveID{tls.X25519})
-	require.Error(t, err)
+	_, offered, err := getThroughKMSClientTransport(
+		t,
+		[]tls.CurveID{tls.X25519},
+	)
+	// The client offered only the hybrid group, so the X25519-only server
+	// had no common key exchange and refused the handshake.
+	require.Equal(t, []tls.CurveID{tls.X25519MLKEM768}, offered)
+	// Over TCP, a received alert surfaces as a "remote error" net.OpError
+	// wrapping the alert; tls.AlertError is only returned on QUIC.
+	var opErr *net.OpError
+	require.ErrorAs(t, err, &opErr)
+	require.Equal(t, "remote error", opErr.Op)
+	require.EqualError(t, opErr.Err, tls.AlertError(alertHandshakeFailure).Error())
 }
+
+// alertHandshakeFailure is the TLS handshake_failure alert (RFC 8446, 6.2).
+const alertHandshakeFailure = 40
