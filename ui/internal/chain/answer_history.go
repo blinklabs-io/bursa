@@ -384,7 +384,7 @@ func credentialRegisteredAt(
 		registered = true
 	}
 	for _, ev := range events {
-		before, err := p.appliesAfter(ev)
+		before, err := p.precededBy(ev)
 		if err != nil {
 			return false, err
 		}
@@ -402,10 +402,10 @@ func credentialRegisteredAt(
 	return registered, nil
 }
 
-// appliesAfter reports whether the event's transaction was applied before the
+// precededBy reports whether the event's transaction was applied before the
 // proposal's. Events in the proposal's slot are ordered by the transactions'
 // positions in the block; when either is unrecorded the order is unknown.
-func (p answerProposal) appliesAfter(ev answerEvent) (bool, error) {
+func (p answerProposal) precededBy(ev answerEvent) (bool, error) {
 	switch {
 	case ev.slot < p.slot:
 		return true, nil
