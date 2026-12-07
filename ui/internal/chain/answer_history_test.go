@@ -489,6 +489,13 @@ func TestAnswerWindowsReportsIncompleteHistory(t *testing.T) {
 				f.event("stake_registration", cred, 1100, 4, 0)
 			},
 		},
+		{
+			name: "no certificate table",
+			setup: func(f *answerFixture) {
+				f.proposal(fixtureProposal{action: act, expires: 502, slot: 1100, txIdx: 5})
+				f.exec(`DROP TABLE certs`)
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

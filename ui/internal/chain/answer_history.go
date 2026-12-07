@@ -110,7 +110,7 @@ func (c *Client) AnswerWindows(
 
 	for _, table := range []string{
 		"governance_proposal", "governance_proposal_drop", "epoch",
-		"transaction",
+		"transaction", "certs",
 	} {
 		ok, err := sqliteHasTable(ctx, db, table)
 		if err != nil {
