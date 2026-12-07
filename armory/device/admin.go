@@ -449,6 +449,9 @@ func (s *Service) adminFailuresSpent() bool {
 // countAdminFailure records an encrypted admin request that failed after its
 // challenge was found valid.
 func (s *Service) countAdminFailure() {
+	// the window may have expired while the request was being worked on;
+	// recheck so the failure lands in the current window
+	s.adminFailuresSpent()
 	if s.adminFailWindow.IsZero() {
 		s.adminFailWindow = s.clock()
 	}

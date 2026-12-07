@@ -210,3 +210,24 @@ func TestEncryptedAdminUnauthorizedCountedAgainstFailureBudget(t *testing.T) {
 		t.Fatalf("unsigned request over failure budget: %d %s", code, body)
 	}
 }
+
+// A failure recorded after the window has expired opens a new window and
+// counts there, rather than landing in the expired one and being cleared.
+func TestEncryptedAdminFailureAfterWindowExpiryCountsInNewWindow(t *testing.T) {
+	t.Parallel()
+
+	f := newBudgetFixture(t)
+	f.s.adminFailWindow = f.now.Add(-adminFailureWindow)
+	f.s.adminFailCount = adminFailureBurst - 1
+
+	f.s.countAdminFailure()
+
+	if f.s.adminFailCount != 1 || !f.s.adminFailWindow.Equal(*f.now) {
+		t.Fatalf(
+			"failure after expiry: count %d window %v, want 1 at %v",
+			f.s.adminFailCount,
+			f.s.adminFailWindow,
+			*f.now,
+		)
+	}
+}
