@@ -117,6 +117,20 @@ The enclave returns the original envelope when an accepted provisioning request
 is repeated, and refuses to reload a different key while one is active. A
 replayed authorization therefore cannot replace the active pool key.
 
+## KMS response confidentiality
+
+AWS KMS accepts only RSAES_OAEP_SHA_256 for the recipient key wrap, so the
+data key returned in `CiphertextForRecipient` is protected by RSA-2048 and the
+wrap itself cannot be made post-quantum. The enclave therefore requires the
+KMS TLS session to use TLS 1.3 with the hybrid post-quantum key exchange
+X25519MLKEM768, which KMS supports on all endpoints. The enclave offers no other
+key exchange group, so a connection that cannot negotiate it fails instead of
+falling back to classical ECDH, and a recording of the response cannot be
+decrypted later by breaking RSA alone. The proxy forwards the TLS bytes
+unchanged, so the session is end to end between the enclave and KMS. Confirm
+the negotiated group in the CloudTrail `tlsDetails.keyExchange` field of KMS
+events.
+
 ## KMS recipient policy
 
 Grant the parent instance role only the operations the enclave uses. Bind both
