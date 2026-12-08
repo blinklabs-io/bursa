@@ -231,3 +231,44 @@ func TestEncryptedAdminFailureAfterWindowExpiryCountsInNewWindow(t *testing.T) {
 		)
 	}
 }
+
+// An authorized encrypted request whose operation fails cost the same
+// key-exchange and chip work as one that fails to open, so it is counted.
+func TestEncryptedAdminFailedOperationCountedAgainstFailureBudget(t *testing.T) {
+	t.Parallel()
+
+	f := newBudgetFixture(t)
+	// each opened request spends its challenge, so seal a fresh one per
+	// attempt against the fake chip the fixture wraps, and keep the
+	// separate identity-proof limit out of the way
+	outOfRange := func() []byte {
+		f.s.chip = f.chip.Chip
+		defer func() { f.s.chip = f.chip }()
+		f.s.mu.Lock()
+		f.s.proofCount = 0
+		f.s.mu.Unlock()
+
+		return encryptAdminTestRequest(
+			t,
+			f.s,
+			RouteProvisionCold,
+			[]byte(
+				`{"cold_key_id":1,"signing_key":"`+coldKeyHex(coldSeed)+`"}`,
+			),
+		)
+	}
+
+	for range adminFailureBurst {
+		code, body := f.post(t, outOfRange())
+		if code != http.StatusBadRequest ||
+			!strings.Contains(body, "cold key id outside the cold key range") {
+			t.Fatalf("failing operation within budget: %d %s", code, body)
+		}
+	}
+
+	code, body := f.post(t, f.valid)
+	if code != http.StatusBadRequest ||
+		!strings.Contains(body, errAdminFailuresBusy.Error()) {
+		t.Fatalf("request over failure budget: %d %s", code, body)
+	}
+}

@@ -391,6 +391,11 @@ func handleEncryptedAdmin[Req any, P interface {
 		}
 		resp, err := fn(req)
 		if err != nil {
+			// a failed operation cost the same key-exchange and chip
+			// work as a request that fails to open
+			if encrypted {
+				s.countAdminFailure()
+			}
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
