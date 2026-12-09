@@ -163,10 +163,22 @@ func TestAuthorityKeyAlgorithms(t *testing.T) {
 	}
 
 	// each verifier refuses the other algorithm's signature
-	ev, _ := NewAuthority(edPub)
-	pv, _ := NewAuthority(pqPub.Bytes())
-	edSig, _ := Sign(edPriv, []byte("m"))
-	pqSig, _ := Sign(pqPriv, []byte("m"))
+	ev, err := NewAuthority(edPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pv, err := NewAuthority(pqPub.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	edSig, err := Sign(edPriv, []byte("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pqSig, err := Sign(pqPriv, []byte("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if pv.Verify([]byte("m"), edSig) || ev.Verify([]byte("m"), pqSig) {
 		t.Fatal("a signature verified under the other algorithm's key")
 	}
