@@ -23,6 +23,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -578,13 +581,30 @@ func (i *Importer) Handler() http.Handler {
 			)
 			return
 		}
-		if key, ok := r.TLS.PeerCertificates[0].PublicKey.(ed25519.PublicKey); ok &&
-			key.Equal(ed25519.PublicKey(i.cfg.Authority)) {
+		if isAuthorityCertificate(r.TLS.PeerCertificates[0], i.cfg.Authority) {
 			http.Error(rw, "client certificate refused", http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(rw, r)
 	})
+}
+
+// isAuthorityCertificate reports whether cert carries the authority public
+// key. The raw subjectPublicKey bits are compared as well as an Ed25519
+// PublicKey, because crypto/x509 parses ML-DSA keys only from Go 1.27 and
+// leaves them out of the Ed25519 case.
+func isAuthorityCertificate(cert *x509.Certificate, authority []byte) bool {
+	if key, ok := cert.PublicKey.(ed25519.PublicKey); ok &&
+		bytes.Equal(key, authority) {
+		return true
+	}
+	var spki struct {
+		Algorithm pkix.AlgorithmIdentifier
+		PublicKey asn1.BitString
+	}
+	rest, err := asn1.Unmarshal(cert.RawSubjectPublicKeyInfo, &spki)
+	return err == nil && len(rest) == 0 &&
+		bytes.Equal(spki.PublicKey.RightAlign(), authority)
 }
 
 func (i *Importer) handleChallenge(rw http.ResponseWriter, r *http.Request) {

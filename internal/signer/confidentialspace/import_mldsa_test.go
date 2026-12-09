@@ -16,6 +16,11 @@ package confidentialspace
 import (
 	"bytes"
 	"crypto"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/blinklabs-io/bursa/internal/signer/signkey"
@@ -145,6 +150,76 @@ func TestNewImporterRefusesBadMLDSA65Authority(t *testing.T) {
 		})
 		if err == nil {
 			t.Errorf("%s authority accepted", name)
+		}
+	}
+}
+
+// mldsaLeaf is a client certificate carrying an ML-DSA-65 public key in its
+// SubjectPublicKeyInfo, as crypto/x509 parses one from Go 1.27.
+func mldsaLeaf(t *testing.T, pub []byte) *x509.Certificate {
+	t.Helper()
+	spki, err := asn1.Marshal(struct {
+		Algorithm pkix.AlgorithmIdentifier
+		PublicKey asn1.BitString
+	}{
+		Algorithm: pkix.AlgorithmIdentifier{
+			Algorithm: asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 18},
+		},
+		PublicKey: asn1.BitString{Bytes: pub, BitLength: 8 * len(pub)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &x509.Certificate{RawSubjectPublicKeyInfo: spki}
+}
+
+func TestImporterHandlerRefusesMLDSA65AuthorityAsClient(t *testing.T) {
+	t.Parallel()
+	h, authority := mldsaImportHarness(t, 0x35)
+	_, other := mldsaImportHarness(t, 0x36)
+	handler := h.importer.Handler()
+	post := func(leaf *x509.Certificate) int {
+		r := httptest.NewRequest(
+			http.MethodPost, ImportChallengeRoute, bytes.NewReader([]byte(`{}`)),
+		)
+		r.Header.Set("Content-Type", "application/json")
+		r = authenticated(r, nil)
+		r.TLS.PeerCertificates = []*x509.Certificate{leaf}
+		rw := httptest.NewRecorder()
+		handler.ServeHTTP(rw, r)
+		return rw.Code
+	}
+	pub := authority.Public().(*mldsa65.PublicKey).Bytes()
+	if code := post(mldsaLeaf(t, pub)); code != http.StatusForbidden {
+		t.Fatalf("authority key as the client identity: %d", code)
+	}
+	otherPub := other.Public().(*mldsa65.PublicKey).Bytes()
+	if code := post(mldsaLeaf(t, otherPub)); code != http.StatusOK {
+		t.Fatalf("distinct ML-DSA-65 client key: %d", code)
+	}
+}
+
+func TestIsAuthorityCertificate(t *testing.T) {
+	t.Parallel()
+	_, authority := mldsaImportHarness(t, 0x37)
+	_, other := mldsaImportHarness(t, 0x38)
+	pub := authority.Public().(*mldsa65.PublicKey).Bytes()
+	otherPub := other.Public().(*mldsa65.PublicKey).Bytes()
+	edPub, _ := newEd25519(t)
+	for name, tc := range map[string]struct {
+		leaf      *x509.Certificate
+		authority []byte
+		want      bool
+	}{
+		"ML-DSA-65 authority":     {mldsaLeaf(t, pub), pub, true},
+		"other ML-DSA-65 key":     {mldsaLeaf(t, otherPub), pub, false},
+		"Ed25519 authority":       {&x509.Certificate{PublicKey: edPub}, edPub, true},
+		"Ed25519 vs ML-DSA-65":    {&x509.Certificate{PublicKey: edPub}, pub, false},
+		"no key":                  {&x509.Certificate{}, pub, false},
+		"Ed25519 in SPKI as bits": {mldsaLeaf(t, edPub), edPub, true},
+	} {
+		if got := isAuthorityCertificate(tc.leaf, tc.authority); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
 	}
 }

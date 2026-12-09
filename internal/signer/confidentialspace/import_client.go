@@ -324,8 +324,7 @@ func newImportClient(
 		if err != nil {
 			return nil, fmt.Errorf("parse TLS client certificate: %w", err)
 		}
-		if key, ok := leaf.PublicKey.(ed25519.PublicKey); ok &&
-			bytes.Equal(key, authority) {
+		if isAuthorityCertificate(leaf, authority) {
 			return nil, errors.New(
 				"the provisioning authority must not be the TLS client identity",
 			)
