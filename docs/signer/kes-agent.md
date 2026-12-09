@@ -44,7 +44,7 @@ profile in `kes_agent.profiles` with:
 - optionally `network_magic` (the Cardano network magic, a number; 0 is
   unset): set it when two profiles use the same cold key on networks with the
   same `system_start`. It becomes part of the profile's identity and, with
-  `store.type: postgres`, of its guard and key-store records (see
+  `store.type: postgres` or `sqlite`, of its guard and key-store records (see
   [Shared guard store](#shared-guard-store-postgresql)). Without it a
   profile is identified by cold key and `system_start` alone, exactly as
   before;
@@ -231,7 +231,7 @@ admitted role. The server hello is sent before the request and always names
 mode `sign`. The control session answers the same attestation exchange as a
 sign session, for the profile chosen by the request's `profile` and
 `kes_vkey`, which must be one the client is listed for. A profile with no
-installed key, such as after an agent restart without a shared key store, is
+installed key, such as after an agent restart without a key store, is
 admitted to a listed control client: the attestation response omits
 `kes_vkey`, `opcert` and `period`, and any evidence binds that keyless state,
 so it never verifies as a keyed one. `info` then reports no active key,
@@ -391,6 +391,11 @@ before the setting existed, so existing records apply unchanged.
   recorded for a slot wins on every replica; the identical body may be signed
   again (a retry); a different body is refused as an equivocation. Two
   replicas can never both sign different headers for one slot.
+  When the floor rises, the records of slots more than one KES period below
+  it are deleted: a header for such a slot is refused by the floor before its
+  record is read. The deletion runs in the background, so no signature waits
+  for it. A failed deletion never fails a signature; it is counted in
+  `bursa_kesagent_slot_guard_store_errors_total`.
 - Refusing a slot older than the last one signed is per replica, from the
   replica's own memory, and starts empty on each start.
 
@@ -407,24 +412,70 @@ starts it with empty ones, as on a first start, losing its signed-slot
 record, period floor and shared keys, so set it before the first start
 against the store.
 
+### Single-host store (SQLite)
+
+An agent on one host can keep its guard in a SQLite file instead of
+`guard_file`, which lets it keep its KES key across a restart (next section)
+without a PostgreSQL server.
+
+```yaml
+kes_agent:
+  store:
+    type: "sqlite"
+    path: "/var/lib/bursa/kes-agent/agent.db"  # required
+```
+
+`path` is required with `type: sqlite`, and `dsn_env` and every profile's
+`guard_file` must be unset (the agent refuses them). `path` is a file path, not
+a SQLite URI or `:memory:`, and must not contain `?`. The agent creates the file, readable by its owner
+only, and the `watermark` and `counter_watermark` tables in it if
+they do not exist. An existing file that group or other users can access, a
+symlink, or anything that is not a regular file is refused, as for other secret
+files; so is an existing `-wal`, `-shm` or `-journal` file next to it that fails
+the same check. The guard records are the same as in the
+PostgreSQL store, including their keys and the network scope above.
+
+The file is the guard, and with the age settings it is also the key:
+
+- Keep it on durable storage that only the agent's user can reach. Losing it
+  loses the floor and the signed-slot record (the agent then logs a fresh
+  start, as for a missing guard file) and the stored key.
+- Run one agent on it. Do not copy it to start a second agent on another
+  host: two hosts holding separate copies each record slots on their own, and
+  could each sign a different header for the same slot. Several agents on
+  other hosts need the PostgreSQL store.
+- Moving from a guard file to the store does not copy the file's floor.
+
 ### Shared KES key (sealed with age)
 
 With the PostgreSQL store, the replicas can also share each profile's KES key,
-so any replica can sign for any profile. Without these settings each replica
-keeps its own key in memory only, as before.
+so any replica can sign for any profile. With the SQLite store, one agent keeps
+its key across restarts. Without these settings each agent keeps its key in
+memory only, as before, and after a restart it has no key until a new key and
+opcert are installed.
 
 ```yaml
 kes_agent:
   store:
     type: "postgres"
     dsn_env: "KESAGENT_PG_DSN"
-    age_recipients: ["age1..."]             # seal staged keys to these
+    age_recipients: ["age1pq1..."]          # seal staged keys to these
     age_identity_file: "/etc/bursa/age.txt" # unseal installed keys with these
     key_poll_interval: "10s"                # optional, default 10s
 ```
 
+The same settings work with the SQLite store; use `type: "sqlite"` and `path`
+in place of `dsn_env`. With SQLite the agent is the only reader: it seals to
+`age_recipients`, restarts load the key with `age_identity_file`, and
+`key_poll_interval` only matters if something else changes the file.
+
+Use post-quantum hybrid `age1pq1...` recipients. Classical X25519 `age1...`
+recipients are still accepted, and the agent logs a warning naming each one at
+startup: a key sealed to one can be decrypted later by an adversary who keeps
+the ciphertext and can break X25519.
+
 `age_recipients` and `age_identity_file` are set together and only with
-`type: postgres`. Like other secret key files, `age_identity_file` is refused
+`type: postgres` or `type: sqlite`. Like other secret key files, `age_identity_file` is refused
 when group or other users can access it. The keys live in the `kes_agent_key` table, created on first
 use, with at most one staged and one installed key per pool cold key and
 network (the same identity the guard records use, including `network_magic`
@@ -444,13 +495,18 @@ when set).
   signs for that profile, and the error names why (for example, an identity
   the key was not sealed to). A replica that misses an install keeps signing
   with its previous key until its next poll.
-- `drop-key` stays local: it wipes this replica's copy and leaves the stored
-  records alone. The replica does not reload the dropped key until a new key
-  is installed or it restarts.
+- `drop-key` removes the key from the shared key store as well as this
+  replica's memory: `active` deletes the installed record, `staged` the
+  staged one, `all` both. The other replicas stop serving the key, and stop
+  reporting a staged key the store no longer holds, at their next poll; a
+  restart does not load it again. If the store cannot be
+  reached the local key is wiped, the command reports the error, and it can be
+  repeated.
 
 The stored key is sealed at the period it was generated at and is not
-re-sealed as it evolves. It is at rest in the database and in every backup of
-it, and anything holding the age identity can read it. The stored copy can
+re-sealed as it evolves. It is at rest in the database (for SQLite, the
+file) and in every backup of it, and anything holding the age identity can
+read it. The stored copy can
 sign for every period the key covers, including periods the replicas have
 already evolved past, so it has no KES forward security. Unsealing goes through age's own buffers, which
 the agent cannot wipe; the agent wipes its own copies and keeps the key in
@@ -514,8 +570,8 @@ listener:
 
 - `GET /healthz` - liveness: 200 while the process runs.
 - `GET /readyz` - 200 when the agent is ready to sign, 503 when it is not.
-  Without a `store` it is always ready. With a PostgreSQL store it is not
-  ready while the database does not answer a test write within three seconds,
+  Without a `store` it is always ready. With a PostgreSQL or SQLite store it
+  is not ready while the database does not answer a test write within three seconds,
   or while any profile has an installed key in the shared key store that the
   replica could not read or load on its latest poll. A profile with no
   installed key does not make it unready.

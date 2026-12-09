@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"math"
 	"math/big"
 	"strings"
 	"testing"
@@ -422,5 +423,68 @@ func TestWalletCredentialRefusesScriptCredentials(t *testing.T) {
 	got, err := s.WalletCredential(SignerStake)
 	if err != nil || got != key {
 		t.Fatalf("stake key of a script/key address = %x, %v", got, err)
+	}
+}
+
+func TestBuildMetadataSetsTheValidityUpperBound(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		bound uint64
+		want  uint64
+	}{
+		"none":    {0, 0},
+		"a slot":  {198_722_926, 198_722_926},
+		"largest": {math.MaxInt64, math.MaxInt64},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			acct := mustDeriveConfirmAccount(t)
+			s := NewService(
+				newFakeChain(10_000_000, acct.ReceiveAddresses[0]),
+				nil,
+				acct,
+			)
+			pv, err := s.BuildMetadata(context.Background(), MetadataRequest{
+				Label: 17, Value: metaValue(), Signer: SignerStake,
+				ExpectedSignerCredential: expectedCredential(t, acct, SignerStake),
+				InvalidHereafter:         tc.bound,
+			})
+			if err != nil {
+				t.Fatalf("BuildMetadata: %v", err)
+			}
+			unsigned, err := s.ExportUnsigned(pv.PendingID)
+			if err != nil {
+				t.Fatalf("ExportUnsigned: %v", err)
+			}
+			raw, err := hex.DecodeString(unsigned.UnsignedTxCBOR)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := ledger.NewConwayTransactionFromCbor(raw)
+			if err != nil {
+				t.Fatalf("decode conway tx: %v", err)
+			}
+			if got := tx.Body.TTL(); got != tc.want {
+				t.Fatalf("invalid_hereafter = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildMetadataRejectsAnOutOfRangeValidityUpperBound(t *testing.T) {
+	t.Parallel()
+	acct := mustDeriveConfirmAccount(t)
+	s := NewService(
+		newFakeChain(10_000_000, acct.ReceiveAddresses[0]),
+		nil,
+		acct,
+	)
+	_, err := s.BuildMetadata(context.Background(), MetadataRequest{
+		Label: 17, Value: metaValue(), Signer: SignerStake,
+		ExpectedSignerCredential: expectedCredential(t, acct, SignerStake),
+		InvalidHereafter:         math.MaxInt64 + 1,
+	})
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("err = %v, want ErrInvalidRequest", err)
 	}
 }

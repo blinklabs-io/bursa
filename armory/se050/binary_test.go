@@ -182,3 +182,50 @@ func TestFreeMemoryParse(t *testing.T) {
 		t.Fatalf("memory type % x", v)
 	}
 }
+
+func TestFormatFreeMemory(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		in   uint16
+		want string
+	}{
+		{"zero", 0, "0 bytes"},
+		{"exact", 0x7a12, "31250 bytes"},
+		{"just below cap", 0x7ffe, "32766 bytes"},
+		{"capped", 0x7fff, "at least 32767 bytes"},
+		{"above cap", 0x8000, "at least 32767 bytes"},
+		{"max", 0xffff, "at least 32767 bytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := FormatFreeMemory(tc.in); got != tc.want {
+				t.Fatalf(
+					"FormatFreeMemory(%#x) = %q, want %q",
+					tc.in,
+					got,
+					tc.want,
+				)
+			}
+		})
+	}
+}
+
+// TestFreeMemoryCappedReport drives a raw capped applet response through
+// FreeMemory and the report formatter.
+func TestFreeMemoryCappedReport(t *testing.T) {
+	t.Parallel()
+
+	_, se := newScriptedSE(ok(appendTLV(nil, tag1, []byte{0x7f, 0xff})))
+
+	n, err := se.FreeMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := FormatFreeMemory(n); got != "at least 32767 bytes" {
+		t.Fatalf("report = %q", got)
+	}
+}

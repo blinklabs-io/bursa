@@ -45,6 +45,7 @@ func nitroCommand() *cobra.Command {
 func nitroEnclaveCommand() *cobra.Command {
 	var signerPort, kmsProxyPort uint32
 	var serverCertFile, serverKeyFile, clientCAFile, provisionAuthorityFile, signerAuthorityFile string
+	var profiles []string
 	command := &cobra.Command{
 		Use:   "enclave",
 		Short: "Run the measured pool-cold signing workload",
@@ -100,6 +101,7 @@ func nitroEnclaveCommand() *cobra.Command {
 				),
 				ed25519.PublicKey(provisionAuthority),
 				ed25519.PublicKey(signerAuthority),
+				profiles...,
 			)
 			if err != nil {
 				return err
@@ -136,6 +138,8 @@ func nitroEnclaveCommand() *cobra.Command {
 		StringVar(&provisionAuthorityFile, "provision-authority-file", "", "hex Ed25519 public key authorized to approve provisioning")
 	command.Flags().
 		StringVar(&signerAuthorityFile, "signer-authority-file", "", "hex Ed25519 public key authorized to submit signing requests")
+	command.Flags().
+		StringArrayVar(&profiles, "profile", nil, "serve this profile, repeatable, at most 8, names of 1 to 32 letters, digits and ._@-; each profile has its own counter state under the one key, requests without a profile are refused, and a sealed state holding the unprofiled scope or another profile is refused (without --profile, the enclave serves only unprofiled requests)")
 	_ = command.MarkFlagRequired("provision-authority-file")
 	_ = command.MarkFlagRequired("signer-authority-file")
 	return command

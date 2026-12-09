@@ -99,8 +99,7 @@ For an unprofiled workload, the evidence must commit to
 For a non-empty profile, let `LP(x)` be `decimal(len(x)) || ":" || x`; the
 evidence must instead commit to
 `sha256(LP("bursa-attested-inventory-profile/1") || LP("bursa-attested-signer/1") || LP(nonce) || LP(profile) || for each key: decimal(len(role)) || ":" || role || public_key)`.
-Nitro is legacy/unprofiled only and carries the unprofiled digest in the
-document's `user_data`. Confidential Space carries the selected digest as
+Nitro carries the selected digest in the document's `user_data`. Confidential Space carries the selected digest as
 `hex(binding)` in the token's `eat_nonce`; Armory signs the profile-bound digest
 with the device identity key. Keys are identified by their Cardano key hash
 (blake2b-224 of the public key) and carry the role the enclave attests:
@@ -218,10 +217,10 @@ the enclave image, outside the signer:
 
 The production workload, host proxy, provisioning/reload flow, KMS policy, and
 PCR build and rotation procedure are documented in
-[`nitro-custody.md`](nitro-custody.md). That enclave signs only `opcert`
-requests with an explicit issue counter. It implements no profile, so a Nitro
-backend must leave `profile` empty and uses only the legacy unprofiled inventory
-digest.
+[`nitro-custody.md`](nitro-custody.md). That enclave signs `opcert` and
+`opcert-next` requests. It serves the profiles it was started with, each with
+its own counter state; a Nitro backend sets `profile` only to one of them, and
+leaves it empty for an enclave started without any.
 
 ## GCP Confidential Space
 
@@ -556,19 +555,26 @@ bursa confidential-space import \
 
 The import runs in three steps.
 
-1. The challenge. `POST /v1/import/challenge` makes a one-use X25519 key pair
-   and a fresh 32-byte challenge, and returns the public key with an attestation
-   token whose nonces are `hex(challenge)` and `hex(SHA-256(public key))`.
+1. The challenge. `POST /v1/import/challenge` makes a one-use X25519 key pair,
+   a one-use ML-KEM-768 key pair and a fresh 32-byte challenge, and returns both
+   public keys (`public_key`, `kem_public_key`) with an attestation token whose
+   nonces are `hex(challenge)` and `hex(SHA-256(len-prefixed X25519 public key
+   and ML-KEM encapsulation key))`.
 2. The client check. The client verifies the token with the signer's
    Confidential Space verifier: Google's signature, the audience, the image
    digest, the production image (`disabled-since-boot`, secure boot, a stable
    image), and that the token carries both nonces. It builds nothing, and sends
    nothing, if any check fails.
 3. The request. The client seals the key and the profile list to the workload's
-   key with X25519, HKDF-SHA-256 and XChaCha20-Poly1305, the construction of the
-   Armory provisioning channel. The HKDF salt and the AEAD additional data are a
-   binding over the protocol version, the route, the challenge, the token nonce,
-   both X25519 public keys, the KMS key name and the sorted profile names. The
+   keys with a hybrid X25519 and ML-KEM-768 exchange, HKDF-SHA-256 and
+   XChaCha20-Poly1305. It encapsulates to the workload's ML-KEM key and sends the
+   ciphertext as `kem_ciphertext`; a request without it is refused. The HKDF
+   input is the X25519 shared secret followed by the ML-KEM shared secret, so a
+   recording of the exchange stays sealed unless both X25519 and ML-KEM-768 are
+   broken. The HKDF salt and the AEAD additional data are a binding over the
+   protocol version, the route, the challenge, the token nonce, both X25519
+   public keys, the ML-KEM encapsulation key and ciphertext, the KMS key name and
+   the sorted profile names. The
    authority signs, with Ed25519, a digest of that binding and the SHA-256 of the
    ciphertext, as Nitro provisioning signs its binding.
 
@@ -870,14 +876,24 @@ imported, so the pool can move to a replacement device.
 
 Before `armory-pool` reads a cold or owner signing key from standard input, it
 requires `-identity`, obtains a one-time challenge, and sends its ephemeral
-X25519 public key to `/v1/identity`. The device signs the route, challenge, both
-ephemeral encryption keys, and its public identity under the pinned identity
-key. The tool verifies that proof before reading the request, then encrypts the
-complete request to the authenticated device key. A forwarding or substituted
-HTTP endpoint sees only ciphertext. This holds only when the pinned identity
-came from a trusted source: `armory/e2e/sim-signer-opcert.sh` pins the identity
-it read over the same link, which protects against a later substitution but
-not against an endpoint present from the start.
+X25519 public key to `/v1/identity`. The device answers with an ephemeral
+X25519 public key and an ephemeral ML-KEM-768 encapsulation key, and signs the
+route, challenge, the host key, both device keys, and its public identity under
+the pinned identity key. The tool verifies that proof before reading the
+request. It then performs the X25519 exchange, encapsulates to the ML-KEM key,
+and derives the channel key with HKDF-SHA-256 from both shared secrets, the
+signed binding and the KEM ciphertext. The complete request is encrypted under
+that key with XChaCha20-Poly1305 and sent with the host X25519 public key and
+the KEM ciphertext. Reading a recorded request therefore requires breaking
+both X25519 and ML-KEM-768, which keeps a cold-key seed confidential against an
+adversary who records the link now and gains a quantum computer later. A device
+rejects a request that carries no KEM ciphertext, and the tool rejects a proof
+with no valid ML-KEM key, so the tool and the device firmware must be updated
+together: a device with older firmware needs reflashing. A forwarding or
+substituted HTTP endpoint sees only ciphertext. This holds only when the pinned
+identity came from a trusted source: `armory/e2e/sim-signer-opcert.sh` pins the
+identity it read over the same link, which protects against a later
+substitution but not against an endpoint present from the start.
 
 The identity proof rate limit is device-wide, so a peer on the USB link can
 exhaust it and keep the operator from provisioning until the window passes.

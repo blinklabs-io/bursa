@@ -146,6 +146,9 @@ type ReloadResponse struct {
 type InventoryRequest struct {
 	Version string `json:"version"`
 	Nonce   []byte `json:"nonce"`
+	// Profile selects the workload profile the inventory attests, "" for an
+	// enclave that serves none.
+	Profile string `json:"profile,omitempty"`
 }
 
 // ChallengeRequest asks the enclave for a one-time signer-authorization

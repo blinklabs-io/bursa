@@ -59,6 +59,9 @@ var (
 	)
 	errIdentityNotProvisioned = errors.New("identity key not provisioned")
 	errIdentityProofBusy      = errors.New("identity proof rate limit exceeded")
+	errAdminFailuresBusy      = errors.New(
+		"encrypted admin request failure limit exceeded",
+	)
 )
 
 const (
@@ -66,6 +69,17 @@ const (
 	// link can exhaust it and delay provisioning until the window passes.
 	identityProofBurst  = 64
 	identityProofWindow = 10 * time.Second
+
+	// The encrypted admin failure limit is device-wide as well. A failing
+	// request has done key-exchange and secure-element work under the service
+	// lock but leaves its challenge valid, because burning it before the
+	// ciphertext opens would let an unauthenticated peer grow the used set.
+	// Once adminFailureBurst have failed within adminFailureWindow, encrypted
+	// requests are refused before any of that work until the window passes.
+	// An unauthenticated peer can therefore exhaust it and delay provisioning
+	// for the rest of the window, as with the identity proof limit.
+	adminFailureBurst  = 64
+	adminFailureWindow = 10 * time.Second
 )
 
 // Chip is the SE050 subset the service uses.
@@ -219,6 +233,7 @@ type IdentityProofResponse struct {
 	Version             string `json:"version"`
 	PublicKey           []byte `json:"public_key"`
 	EncryptionPublicKey []byte `json:"encryption_public_key"`
+	KEMPublicKey        []byte `json:"kem_public_key"`
 	Attestation         []byte `json:"attestation"`
 }
 
@@ -250,6 +265,10 @@ type Service struct {
 	usedOrder      []usedChallenge
 	proofWindow    time.Time
 	proofCount     uint8
+	// adminFailWindow starts the window of adminFailCount failed encrypted
+	// admin requests
+	adminFailWindow time.Time
+	adminFailCount  uint8
 	// now replaces time.Now in tests
 	now func() time.Time
 	// network, when fixed, is the only network id whose profiles this
@@ -1361,15 +1380,26 @@ func (s *Service) identityProof(
 		return IdentityProofResponse{}, errDevice
 	}
 	encryptionPublicKey := privateKey.PublicKey().Bytes()
+	kemPrivate, err := deriveAdminKEM(
+		s.challengeKey,
+		req.Route,
+		req.Challenge,
+		req.HostPublicKey,
+	)
+	if err != nil {
+		return IdentityProofResponse{}, errDevice
+	}
+	kemPublicKey := kemPrivate.EncapsulationKey().Bytes()
 
 	resp := IdentityProofResponse{
 		Version:             Protocol,
 		PublicKey:           pub,
 		EncryptionPublicKey: encryptionPublicKey,
+		KEMPublicKey:        kemPublicKey,
 	}
 	resp.Attestation, err = s.chip.SignEd25519(
 		profile.IdentityKeyID,
-		IdentityBinding(req, pub, encryptionPublicKey),
+		IdentityBinding(req, pub, encryptionPublicKey, kemPublicKey),
 	)
 	if err != nil {
 		s.logf("sign identity proof: %v", err)

@@ -204,10 +204,11 @@ func (c *rpcClient) Reload(
 	return response, err
 }
 
-// Inventory implements backend.Enclave over gRPC.
+// Inventory requests the attested inventory of profile over gRPC.
 func (c *rpcClient) Inventory(
 	ctx context.Context,
 	nonce []byte,
+	profile string,
 ) (backend.AttestedInventory, error) {
 	var response backend.AttestedInventory
 	err := c.conn.Invoke(
@@ -216,6 +217,7 @@ func (c *rpcClient) Inventory(
 		&InventoryRequest{
 			Version: Protocol,
 			Nonce:   bytes.Clone(nonce),
+			Profile: profile,
 		},
 		&response,
 	)

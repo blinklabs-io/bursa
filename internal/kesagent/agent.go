@@ -204,8 +204,7 @@ type profile struct {
 	keyNetwork string
 	// seenGen/seenOpCert identify the installed record this replica last
 	// installed or loaded; a record that differs is loaded on the next sync.
-	// A local drop-key leaves them set, so the dropped key is not reloaded
-	// until a new one is installed (or the agent restarts).
+	// seenSet is cleared when the installed record is dropped from the store.
 	seenGen    uint64
 	seenOpCert []byte
 	seenSet    bool
@@ -214,6 +213,9 @@ type profile struct {
 	// failure from being logged on every poll.
 	loadErr    error
 	lastKeyErr string
+	// lastStagedErr keeps a failed staged-record read from being logged on
+	// every poll.
+	lastStagedErr string
 	// loadErrPub mirrors loadErr for Ready, which reads it without p.mu.
 	loadErrPub atomic.Pointer[error]
 }
@@ -328,6 +330,7 @@ func newProfile(
 		if err != nil {
 			return nil, err
 		}
+		g.slotsPerKESPeriod = cfg.SlotsPerKESPeriod
 		guard = g
 	case cfg.GuardPath == "":
 		return nil, errors.New("kesagent: guard_path is required")
@@ -618,26 +621,33 @@ func (p *profile) activateLocked(
 }
 
 // DropKey wipes the active and/or staged key. target is "active", "staged", or
-// "all" (default "all").
-func (p *profile) DropKey(target string) error {
+// "all" (default "all"). With a shared key store the matching records are
+// deleted from it too, so other replicas stop serving the key at their next
+// sync and a restart does not load it again. ctx bounds that store call; if it
+// fails the local key is already wiped and the error is returned.
+func (p *profile) DropKey(ctx context.Context, target string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	var active, staged bool
 	switch target {
 	case "active":
-		p.active.close()
-		p.setActiveLocked(nil)
-		p.guardedSet = false
+		active = true
 	case "staged":
-		p.staged.close()
-		p.staged = nil
+		staged = true
 	case "", "all":
-		p.active.close()
-		p.setActiveLocked(nil)
-		p.staged.close()
-		p.staged = nil
-		p.guardedSet = false
+		active, staged = true, true
 	default:
 		return fmt.Errorf("kesagent: unknown drop target %q", target)
+	}
+	if active {
+		p.active.close()
+		p.setActiveLocked(nil)
+		p.guardedSet = false
+		p.wipeQueuedPushesLocked()
+	}
+	if staged {
+		p.staged.close()
+		p.staged = nil
 	}
 	// Dropping only the staged key leaves the active key (and its exhaustion
 	// state) untouched; derive the gauge from whatever remains active rather
@@ -648,6 +658,21 @@ func (p *profile) DropKey(target string) error {
 		p.metrics.setExhausted(false)
 	}
 	p.logger.Info("dropped KES key", "target", target)
+	if p.keys == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, keyStoreTimeout)
+	defer cancel()
+	if err := p.keys.Drop(ctx, p.keyPool, p.keyNetwork, active, staged); err != nil {
+		return fmt.Errorf(
+			"kesagent: dropped the key locally but not from the shared key store: %w",
+			err,
+		)
+	}
+	if active {
+		// The store holds no installed record now; a later install is new.
+		p.seenSet = false
+	}
 	return nil
 }
 
@@ -970,6 +995,20 @@ func (p *profile) dropQueuedPushesBelowFloorLocked() {
 			default:
 				securemem.Wipe(kp.KESSignKey)
 			}
+		default:
+		}
+	}
+}
+
+// wipeQueuedPushesLocked drains and wipes every key push still queued for a
+// serve-key subscriber, so a dropped key is not handed to a producer that has
+// not read its push yet. A push already written cannot be recalled. Caller
+// holds p.mu.
+func (p *profile) wipeQueuedPushesLocked() {
+	for _, ch := range p.subs {
+		select {
+		case kp := <-ch:
+			securemem.Wipe(kp.KESSignKey)
 		default:
 		}
 	}

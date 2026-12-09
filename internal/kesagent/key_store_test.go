@@ -120,6 +120,22 @@ func (m *memKeyStore) Install(
 	return rec.Generation, nil
 }
 
+func (m *memKeyStore) Drop(
+	_ context.Context,
+	pool, network string,
+	installed, staged bool,
+) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if installed {
+		delete(m.recs, memKey(pool, network, "installed"))
+	}
+	if staged {
+		delete(m.recs, memKey(pool, network, "staged"))
+	}
+	return nil
+}
+
 // replica is what one agent replica opens: a guard store and a key store.
 // Mem replicas share one instance of each; PostgreSQL replicas each open
 // their own connection pool onto one database.
@@ -171,7 +187,7 @@ func testSealer(t *testing.T) *KeySealer {
 	if err := os.WriteFile(path, []byte(id.String()+"\n"), 0o600); err != nil {
 		t.Fatalf("write identity: %v", err)
 	}
-	s, err := NewKeySealer([]string{id.Recipient().String()}, path)
+	s, err := NewKeySealer([]string{id.Recipient().String()}, path, nil)
 	if err != nil {
 		t.Fatalf("NewKeySealer: %v", err)
 	}
@@ -502,11 +518,12 @@ func TestPostgresKeyRestartReloads(t *testing.T) {
 	checkRestartReloads(t, r, func() replica { return testPGReplica(t) })
 }
 
-// TestDropKeyIsLocal: drop-key wipes this replica's copy and the poll does
-// not bring it back; the next install does.
-func TestDropKeyIsLocal(t *testing.T) {
-	t.Parallel()
-	ra, rb := memReplicas()
+// checkDropKeyShared: drop-key removes the key from the shared store, so the
+// other replica stops serving it at its next poll and a restarted agent does
+// not load it again; a later install is served by both.
+func checkDropKeyShared(t *testing.T, ra, rb replica) {
+	t.Helper()
+	ctx := context.Background()
 	cold := newColdKey(t)
 	sealer := testSealer(t)
 	a := sharedKeyAgent(t, cold, ra, sealer)
@@ -520,14 +537,34 @@ func TestDropKeyIsLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	syncKeys(t, "B", b)
+	signAndVerify(t, "B before drop", b, sharedSpec(t, cold, vkey, opcert, 7, 51))
+	p := sole(t, a)
+
 	if err := a.DropKey("active"); err != nil {
 		t.Fatal(err)
+	}
+	if _, ok, err := ra.keys.Installed(ctx, p.keyPool, p.keyNetwork); err != nil || ok {
+		t.Fatalf("installed record after drop-key active: ok=%v err=%v", ok, err)
 	}
 	syncKeys(t, "A", a)
 	if a.Info().HasActiveKey {
 		t.Fatal("a sync reloaded the key A dropped")
 	}
-	signAndVerify(t, "B", b, sharedSpec(t, cold, vkey, opcert, 7, 52))
+	syncKeys(t, "B", b)
+	if b.Info().HasActiveKey {
+		t.Fatal("B still holds the key dropped from the shared store")
+	}
+	spec := sharedSpec(t, cold, vkey, opcert, 7, 52)
+	if _, err := b.SignHeader(5, spec.encode(t)); !errors.Is(err, ErrNoActiveKey) {
+		t.Fatalf("B SignHeader after drop: want ErrNoActiveKey, got %v", err)
+	}
+	a.Close()
+	again := sharedKeyAgent(t, cold, ra, sealer)
+	syncKeys(t, "restarted agent", again)
+	if again.Info().HasActiveKey {
+		t.Fatal("a restarted agent loaded the dropped key")
+	}
+
 	vkey2, err := b.GenStagedKey()
 	if err != nil {
 		t.Fatal(err)
@@ -536,8 +573,58 @@ func TestDropKeyIsLocal(t *testing.T) {
 	if _, err := b.InstallKey(opcert2); err != nil {
 		t.Fatal(err)
 	}
-	syncKeys(t, "A", a)
-	signAndVerify(t, "A", a, sharedSpec(t, cold, vkey2, opcert2, 8, 53))
+	syncKeys(t, "restarted agent", again)
+	signAndVerify(t, "restarted agent", again, sharedSpec(t, cold, vkey2, opcert2, 8, 53))
+	signAndVerify(t, "B", b, sharedSpec(t, cold, vkey2, opcert2, 8, 54))
+
+	// A staged key dropped from one replica cannot be installed from another.
+	vkey3, err := b.GenStagedKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.DropKey("staged"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := rb.keys.Staged(ctx, p.keyPool, p.keyNetwork); err != nil || ok {
+		t.Fatalf("staged record after drop-key staged: ok=%v err=%v", ok, err)
+	}
+	if _, err := b.InstallKey(makeOpCert(t, vkey3, 9, 3, cold)); !errors.Is(err, ErrNoStagedKey) {
+		t.Fatalf("install of a dropped staged key: want ErrNoStagedKey, got %v", err)
+	}
+	if !b.Info().HasActiveKey {
+		t.Fatal("dropping the staged key dropped the active key")
+	}
+
+	// "all" removes both records.
+	vkey4, err := b.GenStagedKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.DropKey("all"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := rb.keys.Staged(ctx, p.keyPool, p.keyNetwork); ok {
+		t.Fatalf("staged record %x left by drop-key all", vkey4)
+	}
+	if _, ok, _ := rb.keys.Installed(ctx, p.keyPool, p.keyNetwork); ok {
+		t.Fatal("installed record left by drop-key all")
+	}
+	syncKeys(t, "restarted agent", again)
+	if again.Info().HasActiveKey {
+		t.Fatal("the other replica still holds the key dropped with all")
+	}
+}
+
+func TestDropKeySharedMem(t *testing.T) {
+	t.Parallel()
+	ra, rb := memReplicas()
+	checkDropKeyShared(t, ra, rb)
+}
+
+func TestPostgresDropKeyShared(t *testing.T) {
+	t.Parallel()
+	ra, rb := pgReplicas(t)
+	checkDropKeyShared(t, ra, rb)
 }
 
 // TestLoadRefusesUncertifiedRecord: a record marked installed whose opcert
@@ -610,17 +697,17 @@ func TestSealerRefusesMismatchedRecord(t *testing.T) {
 
 func TestNewKeySealerRequiresBoth(t *testing.T) {
 	t.Parallel()
-	if _, err := NewKeySealer(nil, "x"); err == nil {
+	if _, err := NewKeySealer(nil, "x", nil); err == nil {
 		t.Fatal("no recipients accepted")
 	}
 	id, err := age.GenerateX25519Identity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewKeySealer([]string{id.Recipient().String()}, ""); err == nil {
+	if _, err := NewKeySealer([]string{id.Recipient().String()}, "", nil); err == nil {
 		t.Fatal("no identity file accepted")
 	}
-	if _, err := NewKeySealer([]string{"not-a-recipient"}, "x"); err == nil {
+	if _, err := NewKeySealer([]string{"not-a-recipient"}, "x", nil); err == nil {
 		t.Fatal("bad recipient accepted")
 	}
 }
@@ -640,7 +727,7 @@ func TestStageRefusesKeyOwnIdentityCannotOpen(t *testing.T) {
 	if err := os.WriteFile(path, []byte(own.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewKeySealer([]string{elsewhere.Recipient().String()}, path)
+	s, err := NewKeySealer([]string{elsewhere.Recipient().String()}, path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -850,7 +937,7 @@ func TestNewKeySealerRefusesASharedIdentityFile(t *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewKeySealer([]string{id.Recipient().String()}, path); err == nil {
+	if _, err := NewKeySealer([]string{id.Recipient().String()}, path, nil); err == nil {
 		t.Fatal("NewKeySealer accepted an identity file readable by others")
 	}
 }
@@ -881,5 +968,93 @@ func TestInstallOfAnInstalledKeyClearsStaged(t *testing.T) {
 	p.mu.Unlock()
 	if staged != nil {
 		t.Fatal("A kept its staged key after the install")
+	}
+}
+
+// sealerFor returns a sealer sealing to recipient and opening with the
+// identity written to a fresh file.
+func sealerFor(
+	t *testing.T,
+	recipient, identity string,
+	logger *slog.Logger,
+) *KeySealer {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "age-identity.txt")
+	if err := os.WriteFile(path, []byte(identity+"\n"), 0o600); err != nil {
+		t.Fatalf("write identity: %v", err)
+	}
+	s, err := NewKeySealer([]string{recipient}, path, logger)
+	if err != nil {
+		t.Fatalf("NewKeySealer: %v", err)
+	}
+	return s
+}
+
+func TestKeySealerHybridRecipientRoundTrip(t *testing.T) {
+	t.Parallel()
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	s := sealerFor(t, id.Recipient().String(), id.String(),
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	if logs.Len() != 0 {
+		t.Fatalf("hybrid recipient logged: %s", logs.String())
+	}
+	sk, vkey, err := kes.KeyGen(kes.CardanoKesDepth, bytes.Repeat([]byte{7}, kes.SeedSize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := s.seal(sk.Depth, 0, vkey, sk.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := s.unseal(SealedKey{KESVKey: vkey, Depth: sk.Depth, Sealed: sealed})
+	if err != nil {
+		t.Fatalf("unseal: %v", err)
+	}
+	defer buf.Close() //nolint:errcheck // test
+	if !bytes.Equal(buf.Bytes(), sk.Data) {
+		t.Fatal("unsealed key differs")
+	}
+}
+
+func TestNewKeySealerWarnsOnClassicalRecipient(t *testing.T) {
+	t.Parallel()
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	_ = sealerFor(t, id.Recipient().String(), id.String(),
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	out := logs.String()
+	if !strings.Contains(out, "level=WARN") ||
+		!strings.Contains(out, id.Recipient().String()) {
+		t.Fatalf("no warning naming the classical recipient: %q", out)
+	}
+}
+
+func TestNewKeySealerIgnoresRecipientComments(t *testing.T) {
+	t.Parallel()
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "age-identity.txt")
+	if err := os.WriteFile(path, []byte(id.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	if _, err := NewKeySealer(
+		[]string{"# backup key", id.Recipient().String()},
+		path,
+		slog.New(slog.NewTextHandler(&logs, nil)),
+	); err != nil {
+		t.Fatalf("NewKeySealer: %v", err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("comment entry reported as a recipient: %s", logs.String())
 	}
 }

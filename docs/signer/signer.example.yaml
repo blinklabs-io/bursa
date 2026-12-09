@@ -43,13 +43,18 @@ signer:
   # --- Authorized-keys request signing ---
   # Each caller signs the canonical string
   #   METHOD|PATH|sha256(body)|timestamp|nonce
-  # with its Ed25519 key and sends X-Bursa-{Signature,Timestamp,Nonce,Key}.
+  # with its Ed25519 or ML-DSA-65 key (per-caller `algorithm`) and sends
+  # X-Bursa-{Signature,Timestamp,Nonce,Key}.
   # request_sign_skew_seconds bounds the accepted ± timestamp window (default 60);
   # reused (key,nonce) pairs are rejected by a replay cache.
   # request_sign_skew_seconds: 60   # env: SIGNER_REQUEST_SIGN_SKEW_SECONDS
   # authorized_keys:
   #   - caller: "spo-ops@example.com"
-  #     ed25519_pubkey_hex: "0000000000000000000000000000000000000000000000000000000000000000"  # 32 bytes hex
+  #     # 32 bytes hex; algorithm defaults to ed25519
+  #     ed25519_pubkey_hex: "0000000000000000000000000000000000000000000000000000000000000000"
+  #   - caller: "pq-ops@example.com"
+  #     algorithm: mldsa65                # ed25519 (default) | mldsa65 (FIPS 204)
+  #     public_key_hex: "<1952-byte ML-DSA-65 public key, hex>"
 
   # Opt-in to running the plaintext software/file key backend while bound to a
   # non-loopback address. The software backend loads private key material into

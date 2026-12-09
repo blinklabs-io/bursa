@@ -10,7 +10,7 @@ protect them:
 | Asset | Threat | Control |
 |-------|--------|---------|
 | Private key material | Exfiltration from the signer host | Prefer custody where the key never enters the signer process - a PKCS#11 HSM token or Vault Transit; keep the plaintext software backend on loopback/dev only |
-| The signing capability | Unauthorized callers | mTLS client certificates, authorized-keys Ed25519 request signing (timestamp window + nonce replay cache), or bearer JWT (HS256/JWKS) with configured `iss`/`aud` checks; per-subject caller ACL over the resolved identity |
+| The signing capability | Unauthorized callers | mTLS client certificates, authorized-keys Ed25519 or ML-DSA-65 request signing (timestamp window + nonce replay cache), or bearer JWT (HS256/JWKS) with configured `iss`/`aud` checks; per-subject caller ACL over the resolved identity |
 | Correct-but-unwanted signatures | Over-broad key use | Deny-by-default per-key policy (`allowed_requests`, `backend`, tx/cip8 policy) |
 | Consensus safety / key reuse | Double-signing, period rollback | Watermark store in `enforce` mode; KES period guard in the KES agent |
 | Request contents | Leakage via logs/errors | No secrets or raw CBOR logged; 5xx bodies masked; audit IDs correlate |
@@ -31,9 +31,10 @@ machine callers, tried in precedence order **mTLS > request-signing > JWT**:
   transport-level identity that a captured bearer token cannot override. With
   `require_client_cert` every connection must present a verified cert.
 - **Authorized-keys request signing** (`authorized_keys`) has each caller sign
-  `METHOD|PATH|sha256(body)|timestamp|nonce` with an Ed25519 key. The signature
-  covers the body, and a timestamp window (`request_sign_skew_seconds`) plus a
-  nonce replay cache stop capture-and-replay. No long-lived bearer secret is sent
+  `METHOD|PATH|sha256(body)|timestamp|nonce` with an Ed25519 or ML-DSA-65
+  (post-quantum) key chosen per caller. The signature covers the body, and a
+  timestamp window (`request_sign_skew_seconds`) plus a nonce replay cache stop
+  capture-and-replay. No long-lived bearer secret is sent
   on the wire.
 - **JWT bearer** remains available for IdP-issued tokens (`iss`/`aud` enforced).
 
