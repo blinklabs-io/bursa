@@ -309,9 +309,13 @@ the 32-byte FIPS 204 seed of an ML-DSA-65 key as 64 hex characters and must be
 private to the agent's user:
 
 ```sh
-umask 077
-head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \n' > /etc/bursa/attest.key
+(umask 077; set -C
+  head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \n' > /etc/bursa/attest.key)
 ```
+
+`set -C` makes the command fail rather than overwrite an existing seed, which
+would change the agent's identity at its next restart. To rotate the key,
+remove the file first, then pin the new `attestation_spki_sha256`.
 
 With it set, `gen-staged-key` attestations are signed with that key, with an
 empty ML-DSA context over the same `bursa-kes-agent-staged-key-v1` message,
@@ -319,7 +323,10 @@ and carry its SubjectPublicKeyInfo (RFC 9881, id-ML-DSA-65
 `2.16.840.1.101.3.4.3.18`, 1974 bytes). The signature is 3309 bytes. The
 attestation key does not need a TLS listener. Its SPKI SHA-256 is not
 `server_spki_sha256`: read it from `attestation_spki_sha256` in the output of
-`bursa kes-agent control --config <file> gen-staged-key` and pin that in the signer grant.
+the `bursa kes-agent control --config <file> gen-staged-key` run that stages the
+key being certified, and pin that in the signer grant. Do not run
+`gen-staged-key` again only to read the pin: each run replaces the staged key,
+and an opcert issued for the previous one can no longer be installed.
 Unset, the TLS key remains the identity.
 
 A signer that lists this agent under `opcerts[].kes_agents` certifies the
@@ -327,7 +334,9 @@ staged key from the attestation alone; see the signer
 [runbook](runbook.md#caller-acl). The attestation names the cold key, so it
 cannot be replayed to certify the key for another pool. Each agent is
 identified by its own TLS key, so with several replicas pin the SPKI of each one
-unless they share a certificate.
+unless they share a certificate. With `staged_key_attestation_key_file` set, the
+ML-DSA-65 key is the identity instead: pin the `attestation_spki_sha256` of each
+replica with a distinct seed, even when they share a TLS certificate.
 
 ## Period guard
 
