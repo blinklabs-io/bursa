@@ -175,6 +175,13 @@ func newSignerHTTPServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
+// TLS 1.3 is a precondition for Go's X25519MLKEM768 hybrid key exchange, which
+// CurvePreferences left unset enables by default. It does not guarantee it: a
+// TLS 1.3 client without ML-KEM support still negotiates a classical exchange.
+func newSignerTLSConfig() *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS13}
+}
+
 func newSignerMux(signerHandler, healthHandler http.Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", signerHandler)
@@ -512,7 +519,7 @@ key.`,
 			}
 			httpServer := newSignerHTTPServer(addr, mux)
 			if tlsConfigured {
-				tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+				tlsCfg := newSignerTLSConfig()
 				if hasMTLS {
 					pool, err := api.LoadClientCAPool(cfg.Signer.ClientCACert)
 					if err != nil {

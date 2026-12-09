@@ -273,6 +273,16 @@ type App struct {
 	stopped atomic.Int32
 }
 
+// TLS 1.3 is a precondition for Go's X25519MLKEM768 hybrid key exchange, which
+// CurvePreferences left unset enables by default. It does not guarantee it: a
+// TLS 1.3 client without ML-KEM support still negotiates a classical exchange.
+func remoteSubmissionTLSConfig(certificate tls.Certificate) *tls.Config {
+	return &tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		MinVersion:   tls.VersionTLS13,
+	}
+}
+
 // Boot brings up the full wallet stack described by cfg and starts serving on a
 // loopback listener. It returns once the node goroutine is launched and the
 // control surface is accepting connections (readiness — the node finishing sync
@@ -577,10 +587,10 @@ func Boot(ctx context.Context, cfg Config) (*App, error) {
 				listenErr,
 			)
 		}
-		remoteListener = tls.NewListener(plainListener, &tls.Config{
-			Certificates: []tls.Certificate{certificate},
-			MinVersion:   tls.VersionTLS12,
-		})
+		remoteListener = tls.NewListener(
+			plainListener,
+			remoteSubmissionTLSConfig(certificate),
+		)
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
