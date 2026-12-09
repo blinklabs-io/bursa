@@ -166,7 +166,10 @@ listed. An attestation that is present but malformed, over another key or pool,
 from an unpinned agent or with a bad signature is refused with an error naming
 the reason, even when the KES key is also listed.
 
-The pin is the agent's `server_spki_sha256`, logged at startup. A signer
+The pin is the agent's `server_spki_sha256`, logged at startup, or, for an
+agent with an ML-DSA-65 `staged_key_attestation_key_file`, the
+`attestation_spki_sha256` printed by `bursa kes-agent control gen-staged-key`
+(see [Post-quantum identity key](kes-agent.md#post-quantum-identity-key)). A signer
 refuses a config with a pin that is not 64 hex characters, a duplicate pin for
 one cold key, or an opcert entry with neither `kes_vkeys` nor `kes_agents`.
 An attestation proves which agent generated the key, not that the caller is

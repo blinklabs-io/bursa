@@ -96,6 +96,10 @@ type KESAgentConfig struct {
 	// AttestedPlaintext serves the attested protocol on plain TCP. The TLS
 	// certificate, key and client CA files must then be unset.
 	AttestedPlaintext bool `yaml:"attested_plaintext"      envconfig:"KESAGENT_ATTESTED_PLAINTEXT"`
+	// StagedKeyAttestationKeyFile optionally holds an ML-DSA-65 identity key
+	// seed (64 hex characters) that signs staged-key attestations in sign mode
+	// instead of the TLS certificate key. A signer grant pins its SPKI.
+	StagedKeyAttestationKeyFile string `yaml:"staged_key_attestation_key_file" envconfig:"KESAGENT_STAGED_KEY_ATTESTATION_KEY_FILE"`
 	// AttestationProvider identifies the verifier the producer must use.
 	AttestationProvider string `yaml:"attestation_provider"    envconfig:"KESAGENT_ATTESTATION_PROVIDER"`
 	// AttesterAddress is an HTTPS, loopback HTTP, or Unix-socket provider adapter

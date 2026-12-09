@@ -135,6 +135,13 @@ kes_agent:
   #     max_clock_skew: "5s"         # default 5s
   #     guard_file: "/var/lib/bursa/kes-agent/preprod-pool.json"
 
+  # Optional ML-DSA-65 key (64 hex characters, the FIPS 204 seed) that signs
+  # staged-key attestations. Sign mode only; it needs no attested listener and,
+  # when one is configured, replaces its TLS key as the attestation identity.
+  # The file must be private to the agent's user; group or other access is
+  # refused.
+  # staged_key_attestation_key_file: "/run/secrets/kes-agent/attest.key"
+
   # Optional remote sign service for Dingo. This is available only in sign
   # mode. With several profiles, each session selects one profile when it is
   # admitted and signs only for that profile. TLS 1.3 is used by default.
