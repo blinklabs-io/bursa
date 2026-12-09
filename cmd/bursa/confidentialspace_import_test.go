@@ -624,3 +624,37 @@ func TestRunConfidentialSpaceImportWithMLDSA65Authority(t *testing.T) {
 		t.Fatal("import did not finish")
 	}
 }
+
+func TestWipeImportAuthorityClearsBothKeyTypes(t *testing.T) {
+	t.Parallel()
+	s := [mldsa65.SeedSize]byte(bytes.Repeat([]byte{6}, mldsa65.SeedSize))
+	_, pq := mldsa65.NewKeyFromSeed(&s)
+	wipeImportAuthority(pq)
+	if *pq != (mldsa65.PrivateKey{}) {
+		t.Fatal("ML-DSA-65 authority key was not wiped")
+	}
+	ed := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{6}, ed25519.SeedSize))
+	wipeImportAuthority(ed)
+	if !bytes.Equal(ed, make([]byte, ed25519.PrivateKeySize)) {
+		t.Fatal("Ed25519 authority key was not wiped")
+	}
+}
+
+func TestReadImportAuthorityReadsEd25519Envelope(t *testing.T) {
+	t.Parallel()
+	seed := bytes.Repeat([]byte{8}, ed25519.SeedSize)
+	p := filepath.Join(t.TempDir(), "ed")
+	if err := bursa.WriteSecretKeyFile(p, []byte(
+		`{"type":"ArmoryHostSigningKey_ed25519","description":"Armory host signing key","cborHex":"5820`+
+			hex.EncodeToString(seed)+`"}`,
+	)); err != nil {
+		t.Fatal(err)
+	}
+	key, err := readImportAuthority(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(key.Public().(ed25519.PublicKey), ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)) {
+		t.Fatal("Ed25519 envelope read as a different key")
+	}
+}

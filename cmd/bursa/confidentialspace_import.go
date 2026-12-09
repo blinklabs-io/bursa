@@ -180,9 +180,7 @@ func runConfidentialSpaceImportCommand(
 	if err != nil {
 		return err
 	}
-	if k, ok := authority.(ed25519.PrivateKey); ok {
-		defer clear(k)
-	}
+	defer wipeImportAuthority(authority)
 	authorityPub, err := signkey.SignerPublicKey(authority)
 	if err != nil {
 		return err
@@ -478,6 +476,16 @@ func readImportAuthority(path string) (crypto.Signer, error) {
 		return key, nil
 	}
 	return readImportAuthorityKey(path)
+}
+
+// wipeImportAuthority clears the authority's private key in memory.
+func wipeImportAuthority(key crypto.Signer) {
+	switch k := key.(type) {
+	case ed25519.PrivateKey:
+		clear(k)
+	case *mldsa65.PrivateKey:
+		*k = mldsa65.PrivateKey{}
+	}
 }
 
 // readImportAuthorityKey reads the provisioning authority's Ed25519 key as hex:

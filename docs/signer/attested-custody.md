@@ -500,8 +500,9 @@ bursa confidential-space-workload \
 `--import` requires `--state-secret` and `--import-authority-file`, and excludes
 `--profile` and `--create-profile-counter`: the profiles come from the request.
 `--import-authority-file` holds the hex Ed25519 or ML-DSA-65 public key of
-the provisioning authority. The import client signs with an Ed25519
-authority only. It must be a different key from the signer client's
+the provisioning authority. For an authority written by `armory-pool host-key
+-algorithm mldsa65`, that is the `public_key` it prints, decoded from base64
+and written as hex. It must be a different key from the signer client's
 mTLS identity: the workload refuses a request whose client certificate carries
 the authority's key, and the import client refuses to run with one. Import mode
 keeps mutual TLS, serves only `POST /v1/import/challenge` and
