@@ -20,6 +20,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +31,7 @@ import (
 	"github.com/blinklabs-io/bursa/internal/kesagent"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	"github.com/blinklabs-io/bursa/internal/signer/nitro"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
 )
@@ -54,6 +57,7 @@ func nitroEnclaveCommand() *cobra.Command {
 				provisionAuthorityFile,
 				"provisioning authority public key",
 				ed25519.PublicKeySize,
+				mldsa65.PublicKeySize,
 			)
 			if err != nil {
 				return err
@@ -62,6 +66,7 @@ func nitroEnclaveCommand() *cobra.Command {
 				signerAuthorityFile,
 				"signer authority public key",
 				ed25519.PublicKeySize,
+				mldsa65.PublicKeySize,
 			)
 			if err != nil {
 				return err
@@ -99,8 +104,8 @@ func nitroEnclaveCommand() *cobra.Command {
 				nitro.NewAWSKMSFactory(
 					nitro.NewKMSProxyHTTPClient(kmsProxyPort),
 				),
-				ed25519.PublicKey(provisionAuthority),
-				ed25519.PublicKey(signerAuthority),
+				provisionAuthority,
+				signerAuthority,
 				profiles...,
 			)
 			if err != nil {
@@ -135,9 +140,9 @@ func nitroEnclaveCommand() *cobra.Command {
 	command.Flags().
 		StringVar(&clientCAFile, "client-ca-file", "", "CA PEM authorized to issue proxy client certificates")
 	command.Flags().
-		StringVar(&provisionAuthorityFile, "provision-authority-file", "", "hex Ed25519 public key authorized to approve provisioning")
+		StringVar(&provisionAuthorityFile, "provision-authority-file", "", "hex Ed25519 or ML-DSA-65 public key authorized to approve provisioning")
 	command.Flags().
-		StringVar(&signerAuthorityFile, "signer-authority-file", "", "hex Ed25519 public key authorized to submit signing requests")
+		StringVar(&signerAuthorityFile, "signer-authority-file", "", "hex Ed25519 or ML-DSA-65 public key authorized to submit signing requests")
 	command.Flags().
 		StringArrayVar(&profiles, "profile", nil, "serve this profile, repeatable, at most 8, names of 1 to 32 letters, digits and ._@-; each profile has its own counter state under the one key, requests without a profile are refused, and a sealed state holding the unprofiled scope or another profile is refused (without --profile, the enclave serves only unprofiled requests)")
 	_ = command.MarkFlagRequired("provision-authority-file")
@@ -185,6 +190,7 @@ func nitroProxyCommand() *cobra.Command {
 					provisionAuthorizationFile,
 					"provisioning authorization",
 					ed25519.SignatureSize,
+					mldsa65.SignatureSize,
 				)
 				if err != nil {
 					return err
@@ -366,7 +372,8 @@ func nitroProxyCommand() *cobra.Command {
 	return command
 }
 
-func readFixedHexFile(path, label string, size int) ([]byte, error) {
+// readFixedHexFile reads a hex file holding exactly one of sizes bytes.
+func readFixedHexFile(path, label string, sizes ...int) ([]byte, error) {
 	encoded, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", label, err)
@@ -375,11 +382,15 @@ func readFixedHexFile(path, label string, size int) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode %s: %w", label, err)
 	}
-	if len(raw) != size {
+	if !slices.Contains(sizes, len(raw)) {
+		want := make([]string, len(sizes))
+		for i, size := range sizes {
+			want[i] = strconv.Itoa(size)
+		}
 		return nil, fmt.Errorf(
-			"%s must be %d bytes, got %d",
+			"%s must be %s bytes, got %d",
 			label,
-			size,
+			strings.Join(want, " or "),
 			len(raw),
 		)
 	}

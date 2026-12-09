@@ -16,6 +16,7 @@ package signer
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +31,7 @@ import (
 	"github.com/blinklabs-io/bursa"
 	"github.com/blinklabs-io/bursa/internal/config"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/go-jose/go-jose/v4"
 )
 
@@ -159,13 +161,17 @@ func buildArmoryBackend(
 	return loadAttestedEnclave(ctx, c, enclave, verifier)
 }
 
-// armoryHostKeyType is the envelope type armory-pool host-key writes.
-const armoryHostKeyType = "ArmoryHostSigningKey_ed25519"
+// armoryHostKeyType and armoryHostKeyTypeMLDSA65 are the envelope types
+// armory-pool host-key writes, matching armory/hostkey.
+const (
+	armoryHostKeyType        = "ArmoryHostSigningKey_ed25519"
+	armoryHostKeyTypeMLDSA65 = "ArmoryHostSigningKey_mldsa65"
+)
 
 // readArmoryHostKey reads a host signing key file written by armory-pool
 // host-key: a text envelope whose cborHex is a CBOR byte string holding the
-// 32-byte Ed25519 seed. The file must not be readable by others.
-func readArmoryHostKey(path string) (ed25519.PrivateKey, error) {
+// 32-byte Ed25519 or ML-DSA-65 seed. The file must not be readable by others.
+func readArmoryHostKey(path string) (crypto.Signer, error) {
 	data, err := bursa.ReadSecretKeyFile(path)
 	if err != nil {
 		return nil, err
@@ -177,17 +183,23 @@ func readArmoryHostKey(path string) (ed25519.PrivateKey, error) {
 	if err := json.Unmarshal(data, &env); err != nil {
 		return nil, fmt.Errorf("not a text envelope: %w", err)
 	}
-	if env.Type != armoryHostKeyType {
+	if env.Type != armoryHostKeyType && env.Type != armoryHostKeyTypeMLDSA65 {
 		return nil, fmt.Errorf(
-			"envelope type %q, want %q",
+			"envelope type %q, want %q or %q",
 			env.Type,
 			armoryHostKeyType,
+			armoryHostKeyTypeMLDSA65,
 		)
 	}
 	raw, err := hex.DecodeString(env.CborHex)
 	if err != nil || len(raw) != 2+ed25519.SeedSize || raw[0] != 0x58 ||
 		raw[1] != ed25519.SeedSize {
 		return nil, errors.New("cborHex is not a 32-byte seed")
+	}
+	if env.Type == armoryHostKeyTypeMLDSA65 {
+		seed := [mldsa65.SeedSize]byte(raw[2:])
+		_, key := mldsa65.NewKeyFromSeed(&seed)
+		return key, nil
 	}
 	return ed25519.NewKeyFromSeed(raw[2:]), nil
 }

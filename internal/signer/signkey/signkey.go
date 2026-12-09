@@ -18,7 +18,9 @@ package signkey
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
 
@@ -101,4 +103,46 @@ func NewMLDSA65(raw []byte) (Verifier, error) {
 		return nil, fmt.Errorf("mldsa65 public key: %w", err)
 	}
 	return mldsa65Verifier{pub: pk}, nil
+}
+
+// NewAuthority returns a verifier for the public key of a signer or
+// provisioning authority: a 32-byte Ed25519 key or a packed ML-DSA-65 key,
+// told apart by length. An Ed25519 key must not be all zero.
+func NewAuthority(pub []byte) (Verifier, error) {
+	switch len(pub) {
+	case ed25519.PublicKeySize:
+		if bytes.Equal(pub, make([]byte, ed25519.PublicKeySize)) {
+			return nil, errors.New("ed25519 authority key is all zero")
+		}
+		return ed25519Verifier{pub: bytes.Clone(pub)}, nil
+	case mldsa65.PublicKeySize:
+		return NewMLDSA65(pub)
+	}
+	return nil, fmt.Errorf(
+		"authority key must be %d (ed25519) or %d (mldsa65) bytes, got %d",
+		ed25519.PublicKeySize,
+		mldsa65.PublicKeySize,
+		len(pub),
+	)
+}
+
+// SignerPublicKey returns the public key of an Ed25519 or ML-DSA-65 private
+// key in the form NewAuthority takes.
+func SignerPublicKey(s crypto.Signer) ([]byte, error) {
+	switch pub := s.Public().(type) {
+	case ed25519.PublicKey:
+		return bytes.Clone(pub), nil
+	case *mldsa65.PublicKey:
+		return pub.Bytes(), nil
+	}
+	return nil, errors.New("key must be an Ed25519 or ML-DSA-65 private key")
+}
+
+// Sign signs msg with an Ed25519 or ML-DSA-65 private key. ML-DSA-65 uses an
+// empty FIPS 204 context, as the verifiers do.
+func Sign(s crypto.Signer, msg []byte) ([]byte, error) {
+	if _, err := SignerPublicKey(s); err != nil {
+		return nil, err
+	}
+	return s.Sign(rand.Reader, msg, crypto.Hash(0))
 }

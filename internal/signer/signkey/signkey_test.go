@@ -15,6 +15,8 @@
 package signkey
 
 import (
+	"bytes"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"testing"
@@ -107,6 +109,88 @@ func TestEd25519RejectsWeakKeys(t *testing.T) {
 	for name, pub := range cases {
 		if _, err := NewEd25519(pub); err == nil {
 			t.Errorf("%s: key accepted", name)
+		}
+	}
+}
+
+func TestAuthorityKeyAlgorithms(t *testing.T) {
+	t.Parallel()
+	edPub, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pqPub, pqPriv, err := mldsa65.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tc := range map[string]struct {
+		pub    []byte
+		priv   crypto.Signer
+		sigLen int
+	}{
+		"ed25519": {edPub, edPriv, ed25519.SignatureSize},
+		"mldsa65": {pqPub.Bytes(), pqPriv, mldsa65.SignatureSize},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := SignerPublicKey(tc.priv)
+			if err != nil || !bytes.Equal(got, tc.pub) {
+				t.Fatalf("public key %x, %v", got[:4], err)
+			}
+			v, err := NewAuthority(tc.pub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig, err := Sign(tc.priv, []byte("m"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.SignatureSize() != tc.sigLen || len(sig) != tc.sigLen {
+				t.Fatalf("signature sizes %d, %d; want %d", v.SignatureSize(), len(sig), tc.sigLen)
+			}
+			if !v.Verify([]byte("m"), sig) {
+				t.Fatal("valid signature rejected")
+			}
+			if v.Verify([]byte("x"), sig) {
+				t.Fatal("signature of another message accepted")
+			}
+			sig[0] ^= 1
+			if v.Verify([]byte("m"), sig) {
+				t.Fatal("tampered signature accepted")
+			}
+		})
+	}
+
+	// each verifier refuses the other algorithm's signature
+	ev, _ := NewAuthority(edPub)
+	pv, _ := NewAuthority(pqPub.Bytes())
+	edSig, _ := Sign(edPriv, []byte("m"))
+	pqSig, _ := Sign(pqPriv, []byte("m"))
+	if pv.Verify([]byte("m"), edSig) || ev.Verify([]byte("m"), pqSig) {
+		t.Fatal("a signature verified under the other algorithm's key")
+	}
+}
+
+func TestNewAuthorityRefusals(t *testing.T) {
+	t.Parallel()
+	pqPub, _, err := mldsa65.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := pqPub.Bytes()
+	for name, key := range map[string][]byte{
+		"empty":               nil,
+		"short":               make([]byte, 31),
+		"between sizes":       make([]byte, 33),
+		"all-zero ed25519":    make([]byte, ed25519.PublicKeySize),
+		"truncated mldsa65":   good[:len(good)-1],
+		"oversized mldsa65":   append(bytes.Clone(good), 0),
+		"mldsa87 sized key":   make([]byte, 2592),
+		"ed25519 with suffix": append(make([]byte, 32), 1),
+	} {
+		if _, err := NewAuthority(key); err == nil {
+			t.Errorf("%s accepted", name)
 		}
 	}
 }

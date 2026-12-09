@@ -4,6 +4,7 @@ go 1.26.11
 
 require (
 	github.com/blinklabs-io/gouroboros v0.215.0
+	github.com/cloudflare/circl v1.6.5
 	github.com/fxamacker/cbor/v2 v2.9.6
 	golang.org/x/crypto v0.58.0
 )

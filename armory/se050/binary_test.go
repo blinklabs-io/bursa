@@ -110,6 +110,60 @@ func TestWriteBinaryCreatesThenWritesChunks(t *testing.T) {
 	}
 }
 
+// TestWriteBinaryLargeObject writes an object of the size four ML-DSA-65 host
+// key slots take: the chunks stay within a short APDU and the offsets and file
+// length fit their 16-bit TLVs.
+func TestWriteBinaryLargeObject(t *testing.T) {
+	t.Parallel()
+
+	const size = 4 * (4 + 8 + 1952)
+
+	data := make([]byte, size)
+	for i := range data {
+		data[i] = byte(i)
+	}
+
+	s, se := newScriptedSE(ok(appendTLV(nil, tag1, []byte{resultFailure})))
+
+	if err := se.WriteBinary(0x20e50021, data); err != nil {
+		t.Fatal(err)
+	}
+
+	chunks := (size + maxBinaryChunk - 1) / maxBinaryChunk
+	if len(s.commands) != 1+chunks {
+		t.Fatalf("got %d APDUs, want exist check + %d writes", len(s.commands), chunks)
+	}
+
+	var got []byte
+
+	for i, c := range s.commands[1:] {
+		if len(c) > 5+255 {
+			t.Fatalf("write %d is %d bytes, over a short APDU", i, len(c))
+		}
+
+		off, err := findTLV(c[5:], tag2)
+		if err != nil || int(be16(off)) != i*maxBinaryChunk {
+			t.Fatalf("write %d offset % x, %v", i, off, err)
+		}
+
+		chunk, err := findTLV(c[5:], tag4)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got = append(got, chunk...)
+	}
+
+	if !bytes.Equal(got, data) {
+		t.Fatal("chunks do not reassemble the object")
+	}
+
+	if v, err := findTLV(s.commands[1][5:], tag3); err != nil ||
+		int(be16(v)) != size {
+		t.Fatalf("file length TLV % x, %v", v, err)
+	}
+}
+
 func TestWriteBinaryRecreatesOnSizeChange(t *testing.T) {
 	s, se := newScriptedSE(
 		ok(appendTLV(nil, tag1, []byte{resultSuccess})),           // exists

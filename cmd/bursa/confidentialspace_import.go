@@ -32,6 +32,7 @@ import (
 	"github.com/blinklabs-io/bursa/internal/signer"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	"github.com/blinklabs-io/bursa/internal/signer/confidentialspace"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/spf13/cobra"
 )
 
@@ -54,6 +55,7 @@ func serveConfidentialSpaceImport(
 		authorityFile,
 		"import authority public key",
 		ed25519.PublicKeySize,
+		mldsa65.PublicKeySize,
 	)
 	if err != nil {
 		return err

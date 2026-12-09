@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blinklabs-io/bursa/internal/signer/signkey"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/curve25519"
 )
@@ -113,8 +114,8 @@ type ImportRequest struct {
 	KEMCiphertext []byte `json:"kem_ciphertext"`
 	Nonce         []byte `json:"nonce"`
 	Ciphertext    []byte `json:"ciphertext"`
-	// Authorization is the provisioning authority's Ed25519 signature over
-	// importAuthorizationDigest.
+	// Authorization is the provisioning authority's signature, Ed25519 or
+	// ML-DSA-65 as its key is, over importAuthorizationDigest.
 	Authorization []byte `json:"authorization"`
 }
 
@@ -134,9 +135,10 @@ type ImportConfig struct {
 	Tokens   TokenSource
 	Wrapper  KeyWrapper
 	Store    ImportStore
-	// Authority is the Ed25519 provisioning authority. It must not be
-	// the key of the mTLS client that presents the request.
-	Authority ed25519.PublicKey
+	// Authority is the provisioning authority's public key, Ed25519 or
+	// ML-DSA-65. It must not be the key of the mTLS client that presents
+	// the request.
+	Authority []byte
 }
 
 type importSession struct {
@@ -161,6 +163,8 @@ func (s *importSession) wipe() {
 // one the authorized request carries.
 type Importer struct {
 	cfg ImportConfig
+	// authority verifies the authorization of an import
+	authority signkey.Verifier
 
 	mu       sync.Mutex
 	session  *importSession
@@ -181,14 +185,16 @@ func NewImporter(cfg ImportConfig) (*Importer, error) {
 			"import mode requires token, KMS and state providers",
 		)
 	}
-	if len(cfg.Authority) != ed25519.PublicKeySize ||
-		bytes.Equal(cfg.Authority, make([]byte, ed25519.PublicKeySize)) {
+	authority, err := signkey.NewAuthority(cfg.Authority)
+	if err != nil {
 		return nil, errors.New(
-			"import mode requires an Ed25519 provisioning authority",
+			"import mode requires an Ed25519 or ML-DSA-65 provisioning authority",
 		)
 	}
 	cfg.Authority = bytes.Clone(cfg.Authority)
-	return &Importer{cfg: cfg, done: make(chan struct{})}, nil
+	return &Importer{
+		cfg: cfg, authority: authority, done: make(chan struct{}),
+	}, nil
 }
 
 // Done is closed once an import has been written.
@@ -401,7 +407,7 @@ func (i *Importer) Import(ctx context.Context, req ImportRequest) error {
 		len(req.ClientPublicKey) != curve25519.PointSize ||
 		len(req.KEMCiphertext) != mlkem.CiphertextSize768 ||
 		len(req.Nonce) != chacha20poly1305.NonceSizeX ||
-		len(req.Authorization) != ed25519.SignatureSize ||
+		len(req.Authorization) != i.authority.SignatureSize() ||
 		len(req.Ciphertext) == 0 ||
 		validateImportProfiles(req.Profiles) != nil {
 		return errImportRequest
@@ -420,8 +426,7 @@ func (i *Importer) Import(ctx context.Context, req ImportRequest) error {
 		req.ClientPublicKey, s.kemPublic, req.KEMCiphertext,
 		i.cfg.KMSKey, req.Profiles,
 	)
-	if !ed25519.Verify(
-		i.cfg.Authority,
+	if !i.authority.Verify(
 		importAuthorizationDigest(binding, req.Ciphertext),
 		req.Authorization,
 	) {
@@ -574,7 +579,7 @@ func (i *Importer) Handler() http.Handler {
 			return
 		}
 		if key, ok := r.TLS.PeerCertificates[0].PublicKey.(ed25519.PublicKey); ok &&
-			key.Equal(i.cfg.Authority) {
+			key.Equal(ed25519.PublicKey(i.cfg.Authority)) {
 			http.Error(rw, "client certificate refused", http.StatusForbidden)
 			return
 		}

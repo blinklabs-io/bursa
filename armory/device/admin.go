@@ -16,7 +16,7 @@ package device
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -199,7 +199,7 @@ func AdminBinding(route string, canonical, challenge []byte) []byte {
 func SignAdminRequest(
 	route string,
 	body []byte,
-	key ed25519.PrivateKey,
+	key crypto.Signer,
 	challenge []byte,
 ) ([]byte, error) {
 	mk, ok := adminRequests[route]
@@ -224,13 +224,20 @@ func SignAdminRequest(
 		return nil, err
 	}
 
+	pub, err := HostPublicKey(key)
+	if err != nil {
+		return nil, err
+	}
+
+	sig, err := SignHost(key, AdminBinding(route, canonical, challenge))
+	if err != nil {
+		return nil, err
+	}
+
 	*req.hostAuth() = HostAuth{
-		Challenge: challenge,
-		HostKey:   key.Public().(ed25519.PublicKey),
-		HostSignature: ed25519.Sign(
-			key,
-			AdminBinding(route, canonical, challenge),
-		),
+		Challenge:     challenge,
+		HostKey:       pub,
+		HostSignature: sig,
 	}
 
 	return json.Marshal(req)
