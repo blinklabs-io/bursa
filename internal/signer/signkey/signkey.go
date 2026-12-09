@@ -107,14 +107,11 @@ func NewMLDSA65(raw []byte) (Verifier, error) {
 
 // NewAuthority returns a verifier for the public key of a signer or
 // provisioning authority: a 32-byte Ed25519 key or a packed ML-DSA-65 key,
-// told apart by length. An Ed25519 key must not be all zero.
+// told apart by length. An Ed25519 key is checked as NewEd25519 checks it.
 func NewAuthority(pub []byte) (Verifier, error) {
 	switch len(pub) {
 	case ed25519.PublicKeySize:
-		if bytes.Equal(pub, make([]byte, ed25519.PublicKeySize)) {
-			return nil, errors.New("ed25519 authority key is all zero")
-		}
-		return ed25519Verifier{pub: bytes.Clone(pub)}, nil
+		return NewEd25519(pub)
 	case mldsa65.PublicKeySize:
 		return NewMLDSA65(pub)
 	}
@@ -129,6 +126,20 @@ func NewAuthority(pub []byte) (Verifier, error) {
 // SignerPublicKey returns the public key of an Ed25519 or ML-DSA-65 private
 // key in the form NewAuthority takes.
 func SignerPublicKey(s crypto.Signer) ([]byte, error) {
+	// Public panics on a nil ML-DSA-65 key or an Ed25519 key of the wrong
+	// length.
+	switch k := s.(type) {
+	case nil:
+		return nil, errors.New("key must be an Ed25519 or ML-DSA-65 private key")
+	case ed25519.PrivateKey:
+		if len(k) != ed25519.PrivateKeySize {
+			return nil, errors.New("ed25519 private key has the wrong length")
+		}
+	case *mldsa65.PrivateKey:
+		if k == nil {
+			return nil, errors.New("mldsa65 private key is nil")
+		}
+	}
 	switch pub := s.Public().(type) {
 	case ed25519.PublicKey:
 		return bytes.Clone(pub), nil

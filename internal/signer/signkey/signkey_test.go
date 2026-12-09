@@ -206,3 +206,47 @@ func TestNewAuthorityRefusals(t *testing.T) {
 		}
 	}
 }
+
+// TestNewAuthorityRejectsWeakEd25519Keys checks that an Ed25519 authority key
+// gets the same small-order and canonical-encoding checks as NewEd25519.
+func TestNewAuthorityRejectsWeakEd25519Keys(t *testing.T) {
+	t.Parallel()
+	identity := make([]byte, 32)
+	identity[0] = 1
+	nonCanonicalIdentity := bytes.Repeat([]byte{0xff}, 32)
+	nonCanonicalIdentity[0] = 0xee
+	nonCanonicalIdentity[31] = 0x7f
+	notOnCurve := make([]byte, 32)
+	notOnCurve[0] = 2
+	for name, pub := range map[string][]byte{
+		"identity":               identity,
+		"non-canonical identity": nonCanonicalIdentity,
+		"not on curve":           notOnCurve,
+	} {
+		if _, err := NewAuthority(pub); err == nil {
+			t.Errorf("%s: authority key accepted", name)
+		}
+	}
+}
+
+// TestSignerPublicKeyRefusesUnusableKeys checks that a typed-nil ML-DSA-65 key
+// and an Ed25519 key of the wrong length return an error instead of panicking
+// in Public.
+func TestSignerPublicKeyRefusesUnusableKeys(t *testing.T) {
+	t.Parallel()
+	for name, s := range map[string]crypto.Signer{
+		"nil mldsa65":   (*mldsa65.PrivateKey)(nil),
+		"nil ed25519":   ed25519.PrivateKey(nil),
+		"short ed25519": make(ed25519.PrivateKey, 32),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := SignerPublicKey(s); err == nil {
+				t.Fatal("public key returned")
+			}
+			if _, err := Sign(s, []byte("m")); err == nil {
+				t.Fatal("signature returned")
+			}
+		})
+	}
+}
