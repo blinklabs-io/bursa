@@ -15,11 +15,13 @@
 package device
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 
+	"filippo.io/edwards25519"
 	// ML-DSA is provided by circl because the standard library's crypto/mldsa
 	// requires Go 1.27, newer than this module's minimum.
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
@@ -55,6 +57,7 @@ func verifyHostSignature(pub, msg, sig []byte) bool {
 	switch hostKeyAlg(pub) {
 	case hostAlgEd25519:
 		return len(sig) == ed25519.SignatureSize &&
+			strongEd25519Key(pub) &&
 			ed25519.Verify(pub, msg, sig)
 	case hostAlgMLDSA65:
 		var key mldsa65.PublicKey
@@ -70,9 +73,39 @@ func verifyHostSignature(pub, msg, sig []byte) bool {
 	return false
 }
 
+// strongEd25519Key reports whether k is the canonical encoding of an Ed25519
+// point outside the small-order subgroup. crypto/ed25519.Verify accepts
+// small-order and non-canonical keys, and signatures under a small-order key
+// can be forged without a private key.
+func strongEd25519Key(k []byte) bool {
+	p, err := new(edwards25519.Point).SetBytes(k)
+	if err != nil || !bytes.Equal(p.Bytes(), k) {
+		return false
+	}
+
+	return new(edwards25519.Point).MultByCofactor(p).Equal(
+		edwards25519.NewIdentityPoint(),
+	) == 0
+}
+
 // HostPublicKey returns the wire form of the public key of host signer s: an
 // ed25519.PrivateKey or an *mldsa65.PrivateKey.
 func HostPublicKey(s crypto.Signer) ([]byte, error) {
+	// Public panics on a nil ML-DSA-65 key or an Ed25519 key of the wrong
+	// length.
+	switch k := s.(type) {
+	case nil:
+		return nil, errors.New("host key must be an Ed25519 or ML-DSA-65 key")
+	case ed25519.PrivateKey:
+		if len(k) != ed25519.PrivateKeySize {
+			return nil, errors.New("host Ed25519 key has the wrong length")
+		}
+	case *mldsa65.PrivateKey:
+		if k == nil {
+			return nil, errors.New("host ML-DSA-65 key is nil")
+		}
+	}
+
 	switch pub := s.Public().(type) {
 	case ed25519.PublicKey:
 		return append([]byte(nil), pub...), nil

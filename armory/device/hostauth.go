@@ -541,9 +541,13 @@ func (s *Service) authenticateHostScope(
 func validHostKey(k []byte) error {
 	switch len(k) {
 	case ed25519.PublicKeySize:
-		if !isZeroBytes(k) {
-			return nil
+		if !strongEd25519Key(k) {
+			return errors.New(
+				"host key is not a canonical Ed25519 key outside the small-order subgroup",
+			)
 		}
+
+		return nil
 	case mldsa65.PublicKeySize:
 		var pub mldsa65.PublicKey
 
