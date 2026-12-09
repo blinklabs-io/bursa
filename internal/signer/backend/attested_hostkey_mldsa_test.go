@@ -37,6 +37,8 @@ type mldsaHostDevice struct {
 	pub      []byte
 	verifier signkey.Verifier
 	issued   map[string]bool
+	// next numbers challenges, so a spent challenge is never reissued
+	next     int
 	signs    int
 	invSigns int
 	refusal  string
@@ -56,7 +58,8 @@ func (d *mldsaHostDevice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer d.mu.Unlock()
 	switch r.URL.Path {
 	case "/v1/challenge":
-		c := bytes.Repeat([]byte{byte(len(d.issued) + 1)}, 32)
+		d.next++
+		c := bytes.Repeat([]byte{byte(d.next)}, 32)
 		d.issued[string(c)] = true
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"version": AttestedProtocol, "challenge": c,

@@ -79,7 +79,7 @@ func TestReadMLDSA65(t *testing.T) {
 
 	pub, err := device.HostPublicKey(key)
 	if err != nil || !bytes.Equal(pub, wantPub.Bytes()) {
-		t.Fatalf("ML-DSA-65 envelope read as the key %x, %v", pub[:8], err)
+		t.Fatalf("ML-DSA-65 envelope read as the key %x, %v", pub, err)
 	}
 }
 

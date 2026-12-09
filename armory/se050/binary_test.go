@@ -120,7 +120,7 @@ func TestWriteBinaryLargeObject(t *testing.T) {
 
 	data := make([]byte, size)
 	for i := range data {
-		data[i] = byte(i)
+		data[i] = byte(i) ^ byte(i>>8)
 	}
 
 	s, se := newScriptedSE(ok(appendTLV(nil, tag1, []byte{resultFailure})))
