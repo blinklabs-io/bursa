@@ -92,8 +92,9 @@ its own restart repeats that recovery path.
 Provisioning is explicit and writes only an existing empty secret. The proxy
 refuses to replace an existing wrapped pool-cold key. Before provisioning,
 the offline authority must sign `ProvisionAuthorizationBinding` for the exact
-protocol version, region, KMS key ARN, and `pool` role. Store the 64-byte
-signature as lowercase hex on the parent:
+protocol version, region, KMS key ARN, and `pool` role. Store the signature,
+64 bytes for an Ed25519 authority or 3309 bytes for ML-DSA-65, as lowercase
+hex on the parent:
 
 ```text
 bursa nitro proxy --provision --enclave-cid <cid> --region <region> \

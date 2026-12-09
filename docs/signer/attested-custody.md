@@ -578,8 +578,9 @@ The import runs in three steps.
    protocol version, the route, the challenge, the token nonce, both X25519
    public keys, the ML-KEM encapsulation key and ciphertext, the KMS key name and
    the sorted profile names. The
-   authority signs, with Ed25519, a digest of that binding and the SHA-256 of the
-   ciphertext, as Nitro provisioning signs its binding.
+   authority signs, with Ed25519 or ML-DSA-65 as its key is, a digest of that
+   binding and the SHA-256 of the ciphertext, as Nitro provisioning signs its
+   binding.
 
 #### Several pool keys in one workload
 
@@ -1080,7 +1081,8 @@ armory-pool wipe device < wipe-request.json
 
 `host-key` writes an Ed25519 key by default. `-algorithm mldsa65` writes an
 ML-DSA-65 (FIPS 204) key in an `ArmoryHostSigningKey_mldsa65` envelope, whose
-cborHex is the 32-byte seed, with an empty signing context. The key and
+cborHex is a CBOR byte string holding the 32-byte seed (`5820` followed by the
+seed), with an empty signing context. The key and
 signature lengths (1952 and 3309 bytes, against 32 and 64) tell the device
 which algorithm to verify, and a device can pin both kinds at once. A device
 holding an ML-DSA-65 key stores its host key list in a larger versioned

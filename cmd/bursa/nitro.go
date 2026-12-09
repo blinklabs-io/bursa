@@ -351,7 +351,7 @@ func nitroProxyCommand() *cobra.Command {
 	command.Flags().
 		StringVar(&kmsKeyID, "kms-key-id", "", "KMS key ARN (not an alias) used only with --provision")
 	command.Flags().
-		StringVar(&provisionAuthorizationFile, "provision-authorization-file", "", "hex Ed25519 authorization for the exact provisioning request")
+		StringVar(&provisionAuthorizationFile, "provision-authorization-file", "", "hex Ed25519 or ML-DSA-65 authorization for the exact provisioning request")
 	command.Flags().
 		Uint32Var(&enclaveCID, "enclave-cid", 0, "running enclave CID")
 	command.Flags().
