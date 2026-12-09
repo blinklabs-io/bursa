@@ -149,6 +149,12 @@ func TestStagedKeyAttestationMLDSA65Refusals(t *testing.T) {
 		"trailing bytes after spki": {func(a *StagedKeyAttestation) {
 			a.SPKI = append(bytes.Clone(a.SPKI), 0)
 		}, ErrStagedKeyAttestationMalformed},
+		"extra field inside spki sequence": {func(a *StagedKeyAttestation) {
+			// Outer SEQUENCE length 0x07b2 -> 0x07b4, then a NULL appended
+			// after the BIT STRING.
+			bad := append([]byte{0x30, 0x82, 0x07, 0xb4}, a.SPKI[4:]...)
+			a.SPKI = append(bad, 0x05, 0x00)
+		}, ErrStagedKeyAttestationMalformed},
 		"oversize spki": {func(a *StagedKeyAttestation) {
 			a.SPKI = append(bytes.Clone(a.SPKI), make([]byte, maxAttestedSPKILen)...)
 		}, ErrStagedKeyAttestationMalformed},

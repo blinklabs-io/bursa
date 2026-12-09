@@ -15,6 +15,7 @@
 package wire
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -81,8 +82,8 @@ func isMLDSA65SPKI(der []byte) bool {
 }
 
 // parseMLDSA65SPKI decodes an RFC 9881 ML-DSA-65 SubjectPublicKeyInfo. It
-// refuses trailing bytes, algorithm parameters, a BIT STRING with unused bits
-// and a key of any length but mldsa65.PublicKeySize.
+// refuses trailing bytes, algorithm parameters, a BIT STRING with unused bits,
+// a key of any length but mldsa65.PublicKeySize and any non-canonical encoding.
 func parseMLDSA65SPKI(der []byte) (*mldsa65.PublicKey, error) {
 	var spki subjectPublicKeyInfo
 	rest, err := asn1.Unmarshal(der, &spki)
@@ -107,6 +108,16 @@ func parseMLDSA65SPKI(der []byte) (*mldsa65.PublicKey, error) {
 	pub := new(mldsa65.PublicKey)
 	if err := pub.UnmarshalBinary(spki.PublicKey.Bytes); err != nil {
 		return nil, err
+	}
+	// encoding/asn1 ignores elements past a struct's last field, so an SPKI
+	// with extra fields inside its SEQUENCE would otherwise parse. Only the
+	// canonical encoding is accepted.
+	canonical, err := marshalMLDSA65SPKI(pub)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(canonical, der) {
+		return nil, errors.New("ML-DSA-65 spki is not in canonical form")
 	}
 	return pub, nil
 }
