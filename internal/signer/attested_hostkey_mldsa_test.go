@@ -28,7 +28,7 @@ func TestReadArmoryHostKeyAlgorithms(t *testing.T) {
 	seed := bytes.Repeat([]byte{0x61}, 32)
 	cbor := "5820" + hex.EncodeToString(seed)
 
-	key, err := readArmoryHostKey(
+	key, err := ReadArmoryHostKey(
 		writeHostKeyFile(t, "ArmoryHostSigningKey_ed25519", cbor, 0o600),
 	)
 	if err != nil {
@@ -38,7 +38,7 @@ func TestReadArmoryHostKeyAlgorithms(t *testing.T) {
 		t.Fatalf("Ed25519 envelope read as %T", key)
 	}
 
-	key, err = readArmoryHostKey(
+	key, err = ReadArmoryHostKey(
 		writeHostKeyFile(t, "ArmoryHostSigningKey_mldsa65", cbor, 0o600),
 	)
 	if err != nil {
@@ -56,7 +56,7 @@ func TestReadArmoryHostKeyAlgorithms(t *testing.T) {
 		"ML-DSA-65 short seed":         writeHostKeyFile(t, "ArmoryHostSigningKey_mldsa65", "581f"+cbor[4:len(cbor)-2], 0o600),
 		"unknown algorithm":            writeHostKeyFile(t, "ArmoryHostSigningKey_rsa", cbor, 0o600),
 	} {
-		if _, err := readArmoryHostKey(path); err == nil {
+		if _, err := ReadArmoryHostKey(path); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}

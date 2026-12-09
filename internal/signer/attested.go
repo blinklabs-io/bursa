@@ -69,7 +69,7 @@ func buildNitroBackend(
 	if c.HostKeyFile == "" {
 		return nil, errors.New("nitro backend requires host_key_file")
 	}
-	hostKey, err := readArmoryHostKey(c.HostKeyFile)
+	hostKey, err := ReadArmoryHostKey(c.HostKeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("host_key_file: %w", err)
 	}
@@ -147,7 +147,7 @@ func buildArmoryBackend(
 	if c.HostKeyFile == "" {
 		return loadAttestedBackend(ctx, c, verifier)
 	}
-	hostKey, err := readArmoryHostKey(c.HostKeyFile)
+	hostKey, err := ReadArmoryHostKey(c.HostKeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("host_key_file: %w", err)
 	}
@@ -168,10 +168,10 @@ const (
 	armoryHostKeyTypeMLDSA65 = "ArmoryHostSigningKey_mldsa65"
 )
 
-// readArmoryHostKey reads a host signing key file written by armory-pool
+// ReadArmoryHostKey reads a host signing key file written by armory-pool
 // host-key: a text envelope whose cborHex is a CBOR byte string holding the
 // 32-byte Ed25519 or ML-DSA-65 seed. The file must not be readable by others.
-func readArmoryHostKey(path string) (crypto.Signer, error) {
+func ReadArmoryHostKey(path string) (crypto.Signer, error) {
 	data, err := bursa.ReadSecretKeyFile(path)
 	if err != nil {
 		return nil, err

@@ -533,8 +533,9 @@ bursa confidential-space import \
 - `--vkey-file` is the pool's registered `StakePoolVerificationKey_ed25519`
   file. The client checks that the signing key derives it, and the workload
   checks it again before it wraps anything.
-- `--authority-key-file` is the authority's hex Ed25519 seed (or 64-byte private
-  key).
+- `--authority-key-file` is the authority's `ArmoryHostSigningKey_mldsa65`
+  envelope file, or its hex Ed25519 seed (or 64-byte private key). The workload
+  must be started with the matching public key in `--import-authority-file`.
 - Each `--profile` is `NAME=NEXT`. `NEXT` belongs to that profile alone: it
   seeds the profile's own counter record (`NextIssueNumber`), the one the
   profile's counter object or sealed record holds, so profiles never share it
