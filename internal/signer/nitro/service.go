@@ -45,7 +45,6 @@ type Service struct {
 	mu                  sync.Mutex
 	recipient           Recipient
 	kms                 KMSFactory
-	provisionAuthority  []byte
 	signerAuthority     []byte
 	provisionVerifier   signkey.Verifier
 	signerVerifier      signkey.Verifier
@@ -103,13 +102,12 @@ func NewService(
 	return &Service{
 		recipient: recipient, kms: kms,
 		served: served, scopes: make(map[string]scopeState),
-		provisionAuthority: bytes.Clone(provisionAuthority),
-		signerAuthority:    bytes.Clone(signerAuthority),
-		provisionVerifier:  provisionVerifier,
-		signerVerifier:     signerVerifier,
-		challenges:         make(map[[requestNonceSize]byte]time.Time),
-		now:                time.Now,
-		seen:               make(map[[requestNonceSize]byte]struct{}),
+		signerAuthority:   bytes.Clone(signerAuthority),
+		provisionVerifier: provisionVerifier,
+		signerVerifier:    signerVerifier,
+		challenges:        make(map[[requestNonceSize]byte]time.Time),
+		now:               time.Now,
+		seen:              make(map[[requestNonceSize]byte]struct{}),
 	}, nil
 }
 
