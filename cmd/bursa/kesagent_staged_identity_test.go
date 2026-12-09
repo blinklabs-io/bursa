@@ -16,6 +16,9 @@ package main
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/hex"
 	"os"
@@ -97,9 +100,13 @@ func TestLoadStagedKeyIdentity(t *testing.T) {
 			},
 		}
 		if runtime.GOOS != "windows" {
-			cases["group-readable key file"] = signKC(
-				writeSeedFile(t, seedHex, 0o640),
-			)
+			// Chmod after the write: os.WriteFile's mode is masked by the
+			// umask, which could leave the file owner-only.
+			path := writeSeedFile(t, seedHex, 0o600)
+			if err := os.Chmod(path, 0o640); err != nil {
+				t.Fatal(err)
+			}
+			cases["group-readable key file"] = signKC(path)
 		}
 		for name, kc := range cases {
 			if id, err := loadStagedKeyIdentity(kc); err == nil || id != nil {
@@ -107,4 +114,30 @@ func TestLoadStagedKeyIdentity(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestStagedKeyAttestationIdentityPrecedence(t *testing.T) {
+	t.Parallel()
+	_, mldsaKey, err := mldsa65.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct {
+		configured, tls, want crypto.Signer
+	}{
+		"ML-DSA-65 key and TLS listener": {mldsaKey, tlsKey, mldsaKey},
+		"ML-DSA-65 key only":             {mldsaKey, nil, mldsaKey},
+		"TLS listener only":              {nil, tlsKey, tlsKey},
+		"neither":                        {nil, nil, nil},
+	}
+	for name, c := range cases {
+		got := stagedKeyAttestationIdentity(c.configured, c.tls)
+		if got != c.want {
+			t.Errorf("%s: wrong attestation identity", name)
+		}
+	}
 }

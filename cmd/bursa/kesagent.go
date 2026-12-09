@@ -320,9 +320,6 @@ func runKesAgent(configFile string) int {
 		return 1
 	}
 	defer agent.Close()
-	if stagedKeyIdentity != nil {
-		agent.SetStagedKeyIdentity(stagedKeyIdentity)
-	}
 	if metricsSrv != nil {
 		// A nil *kesAgentStore in the interface would not compare nil.
 		var pinger watermark.Pinger
@@ -358,6 +355,7 @@ func runKesAgent(configFile string) int {
 
 	var attestedLn net.Listener
 	var attestedCfg kesagent.AttestedServiceConfig
+	var tlsIdentity crypto.Signer
 	if kc.AttestedListenAddress != "" {
 		if kc.Mode != kesagent.ModeSign {
 			logger.Error("kes_agent.attested_listen_address requires sign mode")
@@ -366,19 +364,12 @@ func runKesAgent(configFile string) int {
 			return 1
 		}
 		var fingerprint string
-		var identity crypto.Signer
-		attestedLn, fingerprint, identity, err = attestedListener(kc)
+		attestedLn, fingerprint, tlsIdentity, err = attestedListener(kc)
 		if err != nil {
 			logger.Error("failed to open attested KES listener", "error", err)
 			_ = serviceLn.Close()
 			_ = controlLn.Close()
 			return 1
-		}
-		// Set before ServeControl starts, so every gen-staged-key reply the
-		// agent serves is attested. A configured ML-DSA-65 key replaces the
-		// TLS key as the identity.
-		if stagedKeyIdentity == nil {
-			agent.SetStagedKeyIdentity(identity)
 		}
 		attestedCfg, err = attestedServiceConfig(kc)
 		if err != nil {
@@ -406,6 +397,12 @@ func runKesAgent(configFile string) int {
 			}
 		}
 	}
+
+	// Set before ServeControl starts, so every gen-staged-key reply the agent
+	// serves is attested.
+	agent.SetStagedKeyIdentity(
+		stagedKeyAttestationIdentity(stagedKeyIdentity, tlsIdentity),
+	)
 
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
@@ -580,6 +577,16 @@ func attestedListener(
 		return nil, "", nil, err
 	}
 	return tls.NewListener(ln, tlsCfg), fingerprint, identity, nil
+}
+
+// stagedKeyAttestationIdentity picks the key that signs staged-key
+// attestations: the configured ML-DSA-65 key when set, else the attested
+// listener's TLS key. Either may be nil.
+func stagedKeyAttestationIdentity(configured, tlsKey crypto.Signer) crypto.Signer {
+	if configured != nil {
+		return configured
+	}
+	return tlsKey
 }
 
 var errStagedKeySeedFormat = fmt.Errorf(
