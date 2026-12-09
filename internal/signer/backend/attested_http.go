@@ -17,6 +17,7 @@ package backend
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
@@ -31,6 +32,7 @@ import (
 	"time"
 
 	"github.com/blinklabs-io/bursa"
+	"github.com/blinklabs-io/bursa/internal/signer/signkey"
 )
 
 const (
@@ -54,7 +56,7 @@ type HTTPEnclave struct {
 	profile string
 	// hostKey, when set, authenticates every signing request with a
 	// challenge from the device.
-	hostKey ed25519.PrivateKey
+	hostKey crypto.Signer
 }
 
 // NewHTTPEnclave connects to address: an http:// or https:// URL, or
@@ -120,10 +122,14 @@ func NewProfiledMTLSHTTPEnclave(
 // /v1/challenge and signs AttestedRequestBinding over the request and it.
 func NewHostKeyHTTPEnclave(
 	address, profile string,
-	hostKey ed25519.PrivateKey,
+	hostKey crypto.Signer,
 ) (*HTTPEnclave, error) {
-	if len(hostKey) != ed25519.PrivateKeySize {
-		return nil, errors.New("host key must be an Ed25519 private key")
+	if k, ok := hostKey.(ed25519.PrivateKey); hostKey == nil ||
+		(ok && len(k) != ed25519.PrivateKeySize) {
+		return nil, errors.New("host key must be an Ed25519 or ML-DSA-65 private key")
+	}
+	if _, err := signkey.SignerPublicKey(hostKey); err != nil {
+		return nil, errors.New("host key must be an Ed25519 or ML-DSA-65 private key")
 	}
 	e, err := newHTTPEnclave(address, profile, nil)
 	if err != nil {
@@ -289,11 +295,18 @@ func (e *HTTPEnclave) Inventory(
 		)
 	}
 	req.Challenge = ch.Challenge
-	req.HostKey = e.hostKey.Public().(ed25519.PublicKey)
-	req.HostSignature = ed25519.Sign(
+	hostKey, serr := signkey.SignerPublicKey(e.hostKey)
+	if serr != nil {
+		return AttestedInventory{}, serr
+	}
+	req.HostKey = hostKey
+	req.HostSignature, serr = signkey.Sign(
 		e.hostKey,
 		AttestedInventoryRequestBinding(nonce, e.profile, ch.Challenge),
 	)
+	if serr != nil {
+		return AttestedInventory{}, serr
+	}
 	inv = AttestedInventory{}
 	err = e.post(ctx, "/v1/inventory", req, &inv)
 	return inv, err
@@ -325,8 +338,18 @@ func (e *HTTPEnclave) Sign(
 			)
 		}
 		req.Challenge = ch.Challenge
-		req.HostKey = e.hostKey.Public().(ed25519.PublicKey)
-		req.HostSignature = ed25519.Sign(e.hostKey, AttestedRequestBinding(req))
+		hostKey, err := signkey.SignerPublicKey(e.hostKey)
+		if err != nil {
+			return AttestedResponse{}, err
+		}
+		req.HostKey = hostKey
+		req.HostSignature, err = signkey.Sign(
+			e.hostKey,
+			AttestedRequestBinding(req),
+		)
+		if err != nil {
+			return AttestedResponse{}, err
+		}
 	}
 	var resp AttestedResponse
 	err := e.post(ctx, "/v1/sign", req, &resp)

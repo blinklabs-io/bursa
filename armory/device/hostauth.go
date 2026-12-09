@@ -25,6 +25,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 const (
@@ -49,6 +51,17 @@ const (
 	chainTagSize  = 8
 	hostEntrySize = ed25519.PublicKeySize + 2 + chainTagSize
 	hostListSize  = maxHostKeys * hostEntrySize
+
+	// A versioned slot is the format version, the key algorithm, the scope
+	// as in a scoped slot, and the key padded with zeros to the largest key
+	// size. A list holding a key that does not fit a scoped slot is written
+	// in this format; a list of Ed25519 keys only keeps the smaller scoped
+	// format, so an older image still reads it. The sizes of the three
+	// formats differ, so the size tells them apart.
+	hostSlotVersion  byte = 2
+	hostSlotMetaSize      = 4 + chainTagSize
+	hostSlotSize          = hostSlotMetaSize + mldsa65.PublicKeySize
+	hostSlotListSize      = maxHostKeys * hostSlotSize
 
 	scopeLegacy byte = 0 // written by an image that did not scope keys
 	scopeImage  byte = 1 // trusted by images of one network and chain
@@ -221,7 +234,7 @@ func (s *Service) loadHostKeys(chip Chip) error {
 	}
 
 	b, err := chip.ReadBinary(id)
-	validSize := len(b) == hostListSize ||
+	validSize := len(b) == hostListSize || len(b) == hostSlotListSize ||
 		(id == hostKeysID && len(b) == hostKeysLen)
 	if err != nil || !validSize {
 		s.logf("host key list: unreadable (%d bytes, %v)", len(b), err)
@@ -230,39 +243,19 @@ func (s *Service) loadHostKeys(chip Chip) error {
 		return nil
 	}
 
-	zero := make([]byte, ed25519.PublicKeySize)
-	size := ed25519.PublicKeySize
-
-	if len(b) == hostListSize {
-		size = hostEntrySize
-	}
-
 	var entries []hostEntry
 
-	for i := 0; i < len(b); i += size {
-		k := b[i : i+ed25519.PublicKeySize]
-		e := hostEntry{key: bytes.Clone(k), kind: scopeLegacy}
+	if len(b) == hostSlotListSize {
+		entries, err = parseHostSlots(b)
+	} else {
+		entries, err = parseHostEntries(b)
+	}
 
-		// the scope kind is checked in every slot, used or not, so a list in
-		// an unknown format is refused
-		if size == hostEntrySize {
-			meta := b[i+ed25519.PublicKeySize : i+size]
-			if meta[0] != scopeLegacy && meta[0] != scopeImage {
-				s.logf("host key list: unknown scope %d", meta[0])
-				s.hostKeysBad = true
+	if err != nil {
+		s.logf("host key list: %v", err)
+		s.hostKeysBad = true
 
-				return nil
-			}
-
-			e.kind, e.network = meta[0], meta[1]
-			copy(e.chain[:], meta[2:])
-		}
-
-		if bytes.Equal(k, zero) {
-			continue
-		}
-
-		entries = append(entries, e)
+		return nil
 	}
 
 	s.setHostEntries(entries)
@@ -502,8 +495,7 @@ func (s *Service) authenticateHostScope(
 		return Scope{}, errHostKeyUnknown
 	}
 
-	if len(sig) != ed25519.SignatureSize ||
-		!ed25519.Verify(hostKey, binding, sig) {
+	if !verifyHostSignature(hostKey, binding, sig) {
 		return Scope{}, errors.New("host signature does not verify")
 	}
 
@@ -547,12 +539,28 @@ func (s *Service) authenticateHostScope(
 }
 
 func validHostKey(k []byte) error {
-	if len(k) != ed25519.PublicKeySize ||
-		bytes.Equal(k, make([]byte, ed25519.PublicKeySize)) {
-		return errors.New("host key must be a 32-byte Ed25519 public key")
+	switch len(k) {
+	case ed25519.PublicKeySize:
+		if !strongEd25519Key(k) {
+			return errors.New(
+				"host key is not a canonical Ed25519 key outside the small-order subgroup",
+			)
+		}
+
+		return nil
+	case mldsa65.PublicKeySize:
+		var pub mldsa65.PublicKey
+
+		if err := pub.UnmarshalBinary(k); err != nil {
+			return fmt.Errorf("host key is not an ML-DSA-65 public key: %w", err)
+		}
+
+		return nil
 	}
 
-	return nil
+	return errors.New(
+		"host key must be a 32-byte Ed25519 or a 1952-byte ML-DSA-65 public key",
+	)
 }
 
 // addHostKey registers a host key for this build's network and chain.
@@ -631,22 +639,15 @@ func (s *Service) revokeHostKey(req HostKeyRequest) (HostKeyResponse, error) {
 // empty list deletes both copies. A failed write leaves the stored list
 // unknown, so signing and every authenticated provisioning and wipe request
 // are refused until a restart reads a valid list or a device wipe resets it.
-// The list is always written in the scoped format, with legacy entries kept
-// legacy.
+// The list is always written in a scoped or versioned format, with legacy
+// entries kept legacy.
 func (s *Service) writeHostKeys(entries []hostEntry) (HostKeyResponse, error) {
 	var err error
 
 	if len(entries) == 0 {
 		err = s.deleteHostKeys()
 	} else {
-		b := make([]byte, hostListSize)
-
-		for i, e := range entries {
-			slot := b[i*hostEntrySize:]
-			copy(slot, e.key)
-			slot[ed25519.PublicKeySize], slot[ed25519.PublicKeySize+1] = e.kind, e.network
-			copy(slot[ed25519.PublicKeySize+2:], e.chain[:])
-		}
+		b := encodeHostList(entries)
 
 		if err = s.writeHostKeyObject(hostKeysStageID, b); err == nil {
 			if err = s.writeHostKeyObject(hostKeysID, b); err == nil {

@@ -42,18 +42,21 @@ backends:
 ```
 
 Create a dedicated CA for the proxy identity. Create an offline Ed25519
-provisioning authority and put only its 32-byte lowercase-hex public key in the
-EIF. Create a separate signer host key and put its 32-byte lowercase-hex public
-key in the EIF; its private key is the signer's `host_key_file` and must not be
+or ML-DSA-65 provisioning authority and put only its lowercase-hex public key
+(32 bytes for Ed25519, 1952 for ML-DSA-65) in the EIF. Create a separate signer
+host key and put its lowercase-hex public key in the EIF; its private key is the signer's `host_key_file` and must not be
 readable by the proxy service user. The provisioning authority private key must
 remain outside both the EIF and parent instance. Put the CA certificate and the
 enclave server certificate and owner-only key in the EIF. Install the proxy
 client certificate, its owner-only key, and the enclave server CA on the parent
 for the dedicated proxy service user.
 
-`host_key_file` uses the owner-only `ArmoryHostSigningKey_ed25519` text envelope
-accepted by the attested signer backends. `signer-authority-file` is the
-lowercase-hex public key corresponding to that private key.
+`host_key_file` uses the owner-only `ArmoryHostSigningKey_ed25519` or
+`ArmoryHostSigningKey_mldsa65` text envelope accepted by the attested signer
+backends. `signer-authority-file` is the lowercase-hex public key corresponding
+to that private key: 32 bytes for Ed25519, 1952 bytes for ML-DSA-65. The
+provisioning authority and its `--provision-authorization-file` signature take
+either algorithm in the same way.
 
 Run `bursa nitro enclave` as the EIF entry point:
 
@@ -89,8 +92,9 @@ its own restart repeats that recovery path.
 Provisioning is explicit and writes only an existing empty secret. The proxy
 refuses to replace an existing wrapped pool-cold key. Before provisioning,
 the offline authority must sign `ProvisionAuthorizationBinding` for the exact
-protocol version, region, KMS key ARN, and `pool` role. Store the 64-byte
-signature as lowercase hex on the parent:
+protocol version, region, KMS key ARN, and `pool` role. Store the signature,
+64 bytes for an Ed25519 authority or 3309 bytes for ML-DSA-65, as lowercase
+hex on the parent:
 
 ```text
 bursa nitro proxy --provision --enclave-cid <cid> --region <region> \

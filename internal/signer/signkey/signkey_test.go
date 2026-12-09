@@ -15,6 +15,8 @@
 package signkey
 
 import (
+	"bytes"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"testing"
@@ -108,5 +110,143 @@ func TestEd25519RejectsWeakKeys(t *testing.T) {
 		if _, err := NewEd25519(pub); err == nil {
 			t.Errorf("%s: key accepted", name)
 		}
+	}
+}
+
+func TestAuthorityKeyAlgorithms(t *testing.T) {
+	t.Parallel()
+	edPub, edPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pqPub, pqPriv, err := mldsa65.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tc := range map[string]struct {
+		pub    []byte
+		priv   crypto.Signer
+		sigLen int
+	}{
+		"ed25519": {edPub, edPriv, ed25519.SignatureSize},
+		"mldsa65": {pqPub.Bytes(), pqPriv, mldsa65.SignatureSize},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := SignerPublicKey(tc.priv)
+			if err != nil || !bytes.Equal(got, tc.pub) {
+				t.Fatalf("public key %x, %v", got[:4], err)
+			}
+			v, err := NewAuthority(tc.pub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig, err := Sign(tc.priv, []byte("m"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.SignatureSize() != tc.sigLen || len(sig) != tc.sigLen {
+				t.Fatalf("signature sizes %d, %d; want %d", v.SignatureSize(), len(sig), tc.sigLen)
+			}
+			if !v.Verify([]byte("m"), sig) {
+				t.Fatal("valid signature rejected")
+			}
+			if v.Verify([]byte("x"), sig) {
+				t.Fatal("signature of another message accepted")
+			}
+			sig[0] ^= 1
+			if v.Verify([]byte("m"), sig) {
+				t.Fatal("tampered signature accepted")
+			}
+		})
+	}
+
+	// each verifier refuses the other algorithm's signature
+	ev, err := NewAuthority(edPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pv, err := NewAuthority(pqPub.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	edSig, err := Sign(edPriv, []byte("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pqSig, err := Sign(pqPriv, []byte("m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pv.Verify([]byte("m"), edSig) || ev.Verify([]byte("m"), pqSig) {
+		t.Fatal("a signature verified under the other algorithm's key")
+	}
+}
+
+func TestNewAuthorityRefusals(t *testing.T) {
+	t.Parallel()
+	pqPub, _, err := mldsa65.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := pqPub.Bytes()
+	for name, key := range map[string][]byte{
+		"empty":               nil,
+		"short":               make([]byte, 31),
+		"between sizes":       make([]byte, 33),
+		"all-zero ed25519":    make([]byte, ed25519.PublicKeySize),
+		"truncated mldsa65":   good[:len(good)-1],
+		"oversized mldsa65":   append(bytes.Clone(good), 0),
+		"mldsa87 sized key":   make([]byte, 2592),
+		"ed25519 with suffix": append(make([]byte, 32), 1),
+	} {
+		if _, err := NewAuthority(key); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+// TestNewAuthorityRejectsWeakEd25519Keys checks that an Ed25519 authority key
+// gets the same small-order and canonical-encoding checks as NewEd25519.
+func TestNewAuthorityRejectsWeakEd25519Keys(t *testing.T) {
+	t.Parallel()
+	identity := make([]byte, 32)
+	identity[0] = 1
+	nonCanonicalIdentity := bytes.Repeat([]byte{0xff}, 32)
+	nonCanonicalIdentity[0] = 0xee
+	nonCanonicalIdentity[31] = 0x7f
+	notOnCurve := make([]byte, 32)
+	notOnCurve[0] = 2
+	for name, pub := range map[string][]byte{
+		"identity":               identity,
+		"non-canonical identity": nonCanonicalIdentity,
+		"not on curve":           notOnCurve,
+	} {
+		if _, err := NewAuthority(pub); err == nil {
+			t.Errorf("%s: authority key accepted", name)
+		}
+	}
+}
+
+// TestSignerPublicKeyRefusesUnusableKeys checks that a typed-nil ML-DSA-65 key
+// and an Ed25519 key of the wrong length return an error instead of panicking
+// in Public.
+func TestSignerPublicKeyRefusesUnusableKeys(t *testing.T) {
+	t.Parallel()
+	for name, s := range map[string]crypto.Signer{
+		"nil mldsa65":   (*mldsa65.PrivateKey)(nil),
+		"nil ed25519":   ed25519.PrivateKey(nil),
+		"short ed25519": make(ed25519.PrivateKey, 32),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := SignerPublicKey(s); err == nil {
+				t.Fatal("public key returned")
+			}
+			if _, err := Sign(s, []byte("m")); err == nil {
+				t.Fatal("signature returned")
+			}
+		})
 	}
 }

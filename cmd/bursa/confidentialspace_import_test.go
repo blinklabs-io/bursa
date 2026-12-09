@@ -40,6 +40,7 @@ import (
 	"github.com/blinklabs-io/bursa"
 	"github.com/blinklabs-io/bursa/bip32"
 	"github.com/blinklabs-io/bursa/internal/signer/confidentialspace"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 func TestConfidentialSpaceImportFlags(t *testing.T) {
@@ -544,5 +545,116 @@ func TestConfidentialSpaceCommandImportAcceptsTLSSecret(t *testing.T) {
 				t.Fatalf("error %v, want %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestReadImportAuthorityReadsMLDSA65Envelope(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	seed := bytes.Repeat([]byte{9}, 32)
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := bursa.WriteSecretKeyFile(p, []byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	envelope := func(typ, cbor string) string {
+		return `{"type":"` + typ + `","description":"Armory host signing key","cborHex":"` + cbor + `"}`
+	}
+	cbor := "5820" + hex.EncodeToString(seed)
+
+	key, err := readImportAuthority(write("mldsa", envelope("ArmoryHostSigningKey_mldsa65", cbor)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := key.Public().(*mldsa65.PublicKey); !ok {
+		t.Fatalf("authority is %T, want an ML-DSA-65 key", key.Public())
+	}
+	// The hex Ed25519 format still reads as before.
+	hexKey, err := readImportAuthority(write("hex", hex.EncodeToString(seed)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := hexKey.Public().(ed25519.PublicKey); !ok {
+		t.Fatalf("authority is %T, want an Ed25519 key", hexKey.Public())
+	}
+	for name, content := range map[string]string{
+		"unknown type": envelope("ArmoryHostSigningKey_rsa", cbor),
+		"short seed":   envelope("ArmoryHostSigningKey_mldsa65", "581f"+cbor[4:len(cbor)-2]),
+	} {
+		_, err := readImportAuthority(write("bad-"+strings.ReplaceAll(name, " ", "-"), content))
+		if err == nil || strings.Contains(err.Error(), hex.EncodeToString(seed)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestRunConfidentialSpaceImportWithMLDSA65Authority(t *testing.T) {
+	t.Parallel()
+	f := newImportFixture(t)
+	s := [mldsa65.SeedSize]byte(bytes.Repeat([]byte{5}, mldsa65.SeedSize))
+	pub, authority := mldsa65.NewKeyFromSeed(&s)
+	store := &memoryImportStore{}
+	importer, err := confidentialspace.NewImporter(confidentialspace.ImportConfig{
+		Audience: "a", KMSKey: "k", Tokens: staticTokens{},
+		Wrapper: identityWrapper{}, Store: store, Authority: pub.Bytes(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = importer.Close() })
+	var imports int
+	if err := runConfidentialSpaceImport(
+		t.Context(),
+		directTransport{importer: importer, imports: &imports},
+		fakeVerifier{},
+		confidentialspace.ImportParams{
+			KMSKey: "k", Seed: f.seed, VKey: f.vkey, Authority: authority,
+			Profiles: []confidentialspace.ImportProfile{
+				{Profile: "pool@preview", NextIssueNumber: 8},
+			},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-importer.Done():
+	default:
+		t.Fatal("import did not finish")
+	}
+}
+
+func TestWipeImportAuthorityClearsBothKeyTypes(t *testing.T) {
+	t.Parallel()
+	s := [mldsa65.SeedSize]byte(bytes.Repeat([]byte{6}, mldsa65.SeedSize))
+	_, pq := mldsa65.NewKeyFromSeed(&s)
+	wipeImportAuthority(pq)
+	if *pq != (mldsa65.PrivateKey{}) {
+		t.Fatal("ML-DSA-65 authority key was not wiped")
+	}
+	ed := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{6}, ed25519.SeedSize))
+	wipeImportAuthority(ed)
+	if !bytes.Equal(ed, make([]byte, ed25519.PrivateKeySize)) {
+		t.Fatal("Ed25519 authority key was not wiped")
+	}
+}
+
+func TestReadImportAuthorityReadsEd25519Envelope(t *testing.T) {
+	t.Parallel()
+	seed := bytes.Repeat([]byte{8}, ed25519.SeedSize)
+	p := filepath.Join(t.TempDir(), "ed")
+	if err := bursa.WriteSecretKeyFile(p, []byte(
+		`{"type":"ArmoryHostSigningKey_ed25519","description":"Armory host signing key","cborHex":"5820`+
+			hex.EncodeToString(seed)+`"}`,
+	)); err != nil {
+		t.Fatal(err)
+	}
+	key, err := readImportAuthority(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(key.Public().(ed25519.PublicKey), ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)) {
+		t.Fatal("Ed25519 envelope read as a different key")
 	}
 }

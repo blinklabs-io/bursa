@@ -17,6 +17,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/hex"
@@ -32,6 +33,8 @@ import (
 	"github.com/blinklabs-io/bursa/internal/signer"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	"github.com/blinklabs-io/bursa/internal/signer/confidentialspace"
+	"github.com/blinklabs-io/bursa/internal/signer/signkey"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/spf13/cobra"
 )
 
@@ -54,6 +57,7 @@ func serveConfidentialSpaceImport(
 		authorityFile,
 		"import authority public key",
 		ed25519.PublicKeySize,
+		mldsa65.PublicKeySize,
 	)
 	if err != nil {
 		return err
@@ -121,9 +125,11 @@ registered StakePoolVerificationKey_ed25519 file, an input independent of the
 signing key. A plain path is the one key every --profile shares. To give each
 profile its own pool key, pass NAME=FILE for every --profile, in both flags,
 each under a distinct key; a value is NAME=FILE when the text before its first
-"=" is a valid profile name, so write a path that contains "=" as ./PATH. --authority-key-file is a hex Ed25519 seed (or 64-byte private
-key) whose public key the workload was started with in --import-authority-file;
-it must not be the TLS client identity.
+"=" is a valid profile name, so write a path that contains "=" as ./PATH.
+--authority-key-file is an ArmoryHostSigningKey_mldsa65 envelope file, or a hex
+Ed25519 seed (or 64-byte private key), whose public key the workload was
+started with in --import-authority-file; it must not be the TLS client
+identity.
 
 Each --profile is NAME=NEXT, where NEXT is the next operational-certificate
 issue number the profile may sign: one above the highest issue number the key
@@ -145,7 +151,7 @@ one; 0 for a pool that has never issued. Stop the old signer issuing first.`,
 	f.StringVar(&o.kmsKey, "kms-key", "", "Cloud KMS CryptoKey the workload wraps the key with")
 	f.StringArrayVar(&o.signingKeyFile, "signing-key-file", nil, "StakePoolSigningKey_ed25519 file of the pool cold key, or NAME=FILE for the key of profile NAME (repeatable, one for every --profile)")
 	f.StringArrayVar(&o.vkeyFile, "vkey-file", nil, "StakePoolVerificationKey_ed25519 file of the registered pool cold key, or NAME=FILE for the key of profile NAME")
-	f.StringVar(&o.authorityFile, "authority-key-file", "", "hex Ed25519 signing key of the provisioning authority")
+	f.StringVar(&o.authorityFile, "authority-key-file", "", "ArmoryHostSigningKey_mldsa65 file or hex Ed25519 signing key of the provisioning authority")
 	f.StringArrayVar(&o.profiles, "profile", nil, "profile to serve and its next issue number, NAME=NEXT, repeatable")
 	for _, name := range []string{
 		"address", "tls-ca-file", "tls-client-cert-file", "tls-client-key-file",
@@ -170,14 +176,17 @@ func runConfidentialSpaceImportCommand(
 		return err
 	}
 	defer keys.wipe()
-	authority, err := readImportAuthorityKey(o.authorityFile)
+	authority, err := readImportAuthority(o.authorityFile)
 	if err != nil {
 		return err
 	}
-	defer clear(authority)
+	defer wipeImportAuthority(authority)
+	authorityPub, err := signkey.SignerPublicKey(authority)
+	if err != nil {
+		return err
+	}
 	client, err := confidentialspace.NewImportClient(
-		o.address, o.caFile, o.certFile, o.keyFile,
-		authority.Public().(ed25519.PublicKey),
+		o.address, o.caFile, o.certFile, o.keyFile, authorityPub,
 	)
 	if err != nil {
 		return err
@@ -287,7 +296,7 @@ func (k importKeys) wipe() {
 func (k importKeys) params(
 	kmsKey string,
 	profiles []confidentialspace.ImportProfile,
-	authority ed25519.PrivateKey,
+	authority crypto.Signer,
 ) confidentialspace.ImportParams {
 	return confidentialspace.ImportParams{
 		KMSKey:    kmsKey,
@@ -447,6 +456,36 @@ func loadImportColdKey(
 		)
 	}
 	return seed, bytes.Clone(vk.VKey), nil
+}
+
+// readImportAuthority reads the provisioning authority's key: an
+// ArmoryHostSigningKey envelope for an ML-DSA-65 (or Ed25519) key, or the hex
+// Ed25519 format of readImportAuthorityKey.
+func readImportAuthority(path string) (crypto.Signer, error) {
+	raw, err := bursa.ReadSecretKeyFile(path)
+	if err != nil {
+		return nil, err
+	}
+	envelope := bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{"))
+	clear(raw)
+	if envelope {
+		key, err := signer.ReadArmoryHostKey(path)
+		if err != nil {
+			return nil, fmt.Errorf("--authority-key-file: %w", err)
+		}
+		return key, nil
+	}
+	return readImportAuthorityKey(path)
+}
+
+// wipeImportAuthority clears the authority's private key in memory.
+func wipeImportAuthority(key crypto.Signer) {
+	switch k := key.(type) {
+	case ed25519.PrivateKey:
+		clear(k)
+	case *mldsa65.PrivateKey:
+		*k = mldsa65.PrivateKey{}
+	}
 }
 
 // readImportAuthorityKey reads the provisioning authority's Ed25519 key as hex:

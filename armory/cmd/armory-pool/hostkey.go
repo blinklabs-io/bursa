@@ -16,6 +16,7 @@ package main
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -29,28 +30,34 @@ import (
 
 	"github.com/blinklabs-io/bursa/armory/device"
 	"github.com/blinklabs-io/bursa/armory/hostkey"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 const (
-	hostKeyType = hostkey.Type
 	hostKeyDesc = hostkey.Description
+
+	// the -algorithm values of host-key
+	algEd25519 = "ed25519"
+	algMLDSA65 = "mldsa65"
 )
 
 // newHostKey writes a new host signing key to file, which must not exist,
 // and prints the /provision/host-key request body for its public key, which
 // /provision/host-key/revoke takes as well. A multi image needs the scope the
-// key is for in the request; scope is empty for a single-scope image.
-func newHostKey(file, scope string, out io.Writer) error {
+// key is for in the request; scope is empty for a single-scope image. alg is
+// algEd25519 or algMLDSA65.
+func newHostKey(file, scope, alg string, out io.Writer) error {
 	if scope != "" {
 		if err := checkScopeName(scope); err != nil {
 			return err
 		}
 	}
 
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	hostKeyType, pub, seed, err := generateHostKey(alg)
 	if err != nil {
 		return err
 	}
+	defer clear(seed)
 
 	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -58,7 +65,7 @@ func newHostKey(file, scope string, out io.Writer) error {
 	}
 
 	// O_EXCL means this call created file, so a failed write removes it
-	if _, err = f.Write(marshalEnvelope(hostKeyType, hostKeyDesc, vkeyCBOR(priv.Seed()))); err != nil {
+	if _, err = f.Write(marshalEnvelope(hostKeyType, hostKeyDesc, vkeyCBOR(seed))); err != nil {
 		f.Close()
 		_ = os.Remove(file)
 
@@ -83,10 +90,45 @@ func newHostKey(file, scope string, out io.Writer) error {
 	return err
 }
 
+// generateHostKey generates a host key of algorithm alg and returns its
+// envelope type, public key and seed.
+func generateHostKey(alg string) (typ string, pub, seed []byte, err error) {
+	switch alg {
+	case algEd25519:
+		p, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return "", nil, nil, err
+		}
+
+		// Seed returns a copy, so the expanded key is cleared here
+		defer clear(priv)
+
+		return hostkey.Type, p, priv.Seed(), nil
+	case algMLDSA65:
+		var s [mldsa65.SeedSize]byte
+
+		if _, err := rand.Read(s[:]); err != nil {
+			return "", nil, nil, err
+		}
+
+		p, sk := mldsa65.NewKeyFromSeed(&s)
+		*sk = mldsa65.PrivateKey{}
+
+		return hostkey.TypeMLDSA65, p.Bytes(), s[:], nil
+	}
+
+	return "", nil, nil, fmt.Errorf(
+		"unknown -algorithm %q; use %s or %s",
+		alg,
+		algEd25519,
+		algMLDSA65,
+	)
+}
+
 // readHostKey reads a host signing key file, refusing one others can read.
 func readHostKey(
 	file string,
-) (ed25519.PrivateKey, error) {
+) (crypto.Signer, error) {
 	return hostkey.Read(file)
 }
 
@@ -103,7 +145,11 @@ func (s *session) sign(
 			return err
 		}
 
-		req = hostkey.Authenticate(req, s.hostKey, ch.Challenge)
+		var err error
+
+		if req, err = hostkey.Authenticate(req, s.hostKey, ch.Challenge); err != nil {
+			return err
+		}
 	}
 
 	return s.c.post("/v1/sign", req, resp)
@@ -182,7 +228,7 @@ func adminRequest(
 		return fmt.Errorf("unknown route %s", route)
 	}
 
-	var hostKey ed25519.PrivateKey
+	var hostKey crypto.Signer
 
 	if hostKeyFile != "" && signed {
 		var err error

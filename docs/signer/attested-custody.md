@@ -499,8 +499,10 @@ bursa confidential-space-workload \
 
 `--import` requires `--state-secret` and `--import-authority-file`, and excludes
 `--profile` and `--create-profile-counter`: the profiles come from the request.
-`--import-authority-file` holds the hex Ed25519 public key of the
-provisioning authority. It must be a different key from the signer client's
+`--import-authority-file` holds the hex Ed25519 or ML-DSA-65 public key of
+the provisioning authority. For an authority written by `armory-pool host-key
+-algorithm mldsa65`, that is the `public_key` it prints, decoded from base64
+and written as hex. It must be a different key from the signer client's
 mTLS identity: the workload refuses a request whose client certificate carries
 the authority's key, and the import client refuses to run with one. Import mode
 keeps mutual TLS, serves only `POST /v1/import/challenge` and
@@ -532,8 +534,9 @@ bursa confidential-space import \
 - `--vkey-file` is the pool's registered `StakePoolVerificationKey_ed25519`
   file. The client checks that the signing key derives it, and the workload
   checks it again before it wraps anything.
-- `--authority-key-file` is the authority's hex Ed25519 seed (or 64-byte private
-  key).
+- `--authority-key-file` is the authority's `ArmoryHostSigningKey_mldsa65`
+  envelope file, or its hex Ed25519 seed (or 64-byte private key). The workload
+  must be started with the matching public key in `--import-authority-file`.
 - Each `--profile` is `NAME=NEXT`. `NEXT` belongs to that profile alone: it
   seeds the profile's own counter record (`NextIssueNumber`), the one the
   profile's counter object or sealed record holds, so profiles never share it
@@ -575,8 +578,9 @@ The import runs in three steps.
    protocol version, the route, the challenge, the token nonce, both X25519
    public keys, the ML-KEM encapsulation key and ciphertext, the KMS key name and
    the sorted profile names. The
-   authority signs, with Ed25519, a digest of that binding and the SHA-256 of the
-   ciphertext, as Nitro provisioning signs its binding.
+   authority signs, with Ed25519 or ML-DSA-65 as its key is, a digest of that
+   binding and the SHA-256 of the ciphertext, as Nitro provisioning signs its
+   binding.
 
 #### Several pool keys in one workload
 
@@ -847,8 +851,8 @@ a signed transaction; it is not part of the API response.
 `host_key_file` holds a host signing key written by `armory-pool host-key`
 and registered on the device. With it set, the signer fetches a one-time
 challenge from `/v1/challenge` before each signature and adds `challenge`,
-`host_key` and `host_signature` to the request: an Ed25519 signature over
-`AttestedRequestBinding`, the domain `bursa-armory-request/1` followed by the
+`host_key` and `host_signature` to the request: an Ed25519 or ML-DSA-65
+signature, as the key is, over `AttestedRequestBinding`, the domain `bursa-armory-request/1` followed by the
 request fields and the challenge, length-prefixed as in the response binding.
 A device with a registered host key refuses requests without it. The file
 must not be readable by group or others, and an unreadable or malformed file
@@ -1074,6 +1078,17 @@ armory-pool -identity "$IDENTITY" -host-key host.skey provision profile < profil
 armory-pool -host-key host.skey wipe signlog < wipe-request.json
 armory-pool wipe device < wipe-request.json
 ```
+
+`host-key` writes an Ed25519 key by default. `-algorithm mldsa65` writes an
+ML-DSA-65 (FIPS 204) key in an `ArmoryHostSigningKey_mldsa65` envelope, whose
+cborHex is a CBOR byte string holding the 32-byte seed (`5820` followed by the
+seed), with an empty signing context. The key and
+signature lengths (1952 and 3309 bytes, against 32 and 64) tell the device
+which algorithm to verify, and a device can pin both kinds at once. A device
+holding an ML-DSA-65 key stores its host key list in a larger versioned
+format, 7856 bytes, which an older image reads as an unreadable list: do not
+flash an older image over such a device. A list of Ed25519 keys keeps the
+earlier format, so removing the last ML-DSA-65 key restores it.
 
 For a multi image, `armory-pool host-key -scope prime-mainnet -out prime.key`
 prints a request that names the scope, and `-host-key-dir DIR` picks

@@ -26,6 +26,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	"github.com/blinklabs-io/bursa/internal/signer/opcertrule"
+	"github.com/blinklabs-io/bursa/internal/signer/signkey"
 )
 
 const (
@@ -44,8 +45,9 @@ type Service struct {
 	mu                  sync.Mutex
 	recipient           Recipient
 	kms                 KMSFactory
-	provisionAuthority  ed25519.PublicKey
-	signerAuthority     ed25519.PublicKey
+	signerAuthority     []byte
+	provisionVerifier   signkey.Verifier
+	signerVerifier      signkey.Verifier
 	key                 ed25519.PrivateKey
 	pub                 ed25519.PublicKey
 	envelope            Envelope
@@ -73,14 +75,17 @@ type Service struct {
 func NewService(
 	recipient Recipient,
 	kms KMSFactory,
-	provisionAuthority, signerAuthority ed25519.PublicKey,
+	provisionAuthority, signerAuthority []byte,
 	profiles ...string,
 ) (*Service, error) {
-	if recipient == nil || kms == nil ||
-		len(provisionAuthority) != ed25519.PublicKeySize ||
-		bytes.Equal(provisionAuthority, make([]byte, ed25519.PublicKeySize)) ||
-		len(signerAuthority) != ed25519.PublicKeySize ||
-		bytes.Equal(signerAuthority, make([]byte, ed25519.PublicKeySize)) {
+	if recipient == nil || kms == nil {
+		return nil, errors.New(
+			"nitro recipient, KMS factory, provisioning authority, and signer authority are required",
+		)
+	}
+	provisionVerifier, perr := signkey.NewAuthority(provisionAuthority)
+	signerVerifier, serr := signkey.NewAuthority(signerAuthority)
+	if perr != nil || serr != nil {
 		return nil, errors.New(
 			"nitro recipient, KMS factory, provisioning authority, and signer authority are required",
 		)
@@ -97,11 +102,12 @@ func NewService(
 	return &Service{
 		recipient: recipient, kms: kms,
 		served: served, scopes: make(map[string]scopeState),
-		provisionAuthority: bytes.Clone(provisionAuthority),
-		signerAuthority:    bytes.Clone(signerAuthority),
-		challenges:         make(map[[requestNonceSize]byte]time.Time),
-		now:                time.Now,
-		seen:               make(map[[requestNonceSize]byte]struct{}),
+		signerAuthority:   bytes.Clone(signerAuthority),
+		provisionVerifier: provisionVerifier,
+		signerVerifier:    signerVerifier,
+		challenges:        make(map[[requestNonceSize]byte]time.Time),
+		now:               time.Now,
+		seen:              make(map[[requestNonceSize]byte]struct{}),
 	}, nil
 }
 
@@ -175,9 +181,8 @@ func (s *Service) Provision(
 	if err := validateKMSRequest(req.Region, req.KMSKeyID, req.Credentials); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrProtocol, err)
 	}
-	if len(req.Authorization) != ed25519.SignatureSize ||
-		!ed25519.Verify(
-			s.provisionAuthority,
+	if len(req.Authorization) != s.provisionVerifier.SignatureSize() ||
+		!s.provisionVerifier.Verify(
 			ProvisionAuthorizationBinding(*req),
 			req.Authorization,
 		) {
@@ -507,8 +512,8 @@ func (s *Service) Sign(
 		return nil, fmt.Errorf("%w: signer challenge expired", ErrProtocol)
 	}
 	if !bytes.Equal(req.HostKey, s.signerAuthority) ||
-		len(req.HostSignature) != ed25519.SignatureSize ||
-		!ed25519.Verify(s.signerAuthority, backend.AttestedRequestBinding(*req), req.HostSignature) {
+		len(req.HostSignature) != s.signerVerifier.SignatureSize() ||
+		!s.signerVerifier.Verify(backend.AttestedRequestBinding(*req), req.HostSignature) {
 		return nil, fmt.Errorf("%w: signer authorization invalid", ErrProtocol)
 	}
 	s.deleteChallenge(challenge, expires)

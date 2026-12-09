@@ -17,6 +17,7 @@ package confidentialspace
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/mlkem"
 	"crypto/rand"
@@ -36,6 +37,7 @@ import (
 
 	"github.com/blinklabs-io/bursa"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
+	"github.com/blinklabs-io/bursa/internal/signer/signkey"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/curve25519"
 )
@@ -59,8 +61,9 @@ type ImportParams struct {
 	// profiles of Profiles, under distinct keys.
 	Keys     map[string]ImportKey
 	Profiles []ImportProfile
-	// Authority is the provisioning authority's signing key.
-	Authority ed25519.PrivateKey
+	// Authority is the provisioning authority's signing key, Ed25519 or
+	// ML-DSA-65.
+	Authority crypto.Signer
 }
 
 // ImportKey is one profile's pool cold key: its Ed25519 seed and the pool's
@@ -128,7 +131,7 @@ func buildImportRequest(
 	if (!multi && (len(p.Seed) != ed25519.SeedSize ||
 		len(p.VKey) != ed25519.PublicKeySize)) ||
 		(multi && (len(p.Seed) != 0 || len(p.VKey) != 0)) ||
-		len(p.Authority) != ed25519.PrivateKeySize ||
+		!validImportAuthority(p.Authority) ||
 		p.KMSKey == "" {
 		return ImportRequest{}, errors.New("import parameters are incomplete")
 	}
@@ -232,6 +235,12 @@ func buildImportRequest(
 		return ImportRequest{}, fmt.Errorf("generate nonce: %w", err)
 	}
 	ciphertext := aead.Seal(nil, nonce, body, binding)
+	authorization, err := signkey.Sign(
+		p.Authority, importAuthorizationDigest(binding, ciphertext),
+	)
+	if err != nil {
+		return ImportRequest{}, fmt.Errorf("sign import authorization: %w", err)
+	}
 	return ImportRequest{
 		Version:         protocol,
 		Challenge:       bytes.Clone(ch.Challenge),
@@ -240,10 +249,21 @@ func buildImportRequest(
 		KEMCiphertext:   kemCiphertext,
 		Nonce:           nonce,
 		Ciphertext:      ciphertext,
-		Authorization: ed25519.Sign(
-			p.Authority, importAuthorizationDigest(binding, ciphertext),
-		),
+		Authorization:   authorization,
 	}, nil
+}
+
+// validImportAuthority reports whether a is a usable Ed25519 or ML-DSA-65
+// signing key. An Ed25519 key of the wrong length would panic in Public.
+func validImportAuthority(a crypto.Signer) bool {
+	if a == nil {
+		return false
+	}
+	if k, ok := a.(ed25519.PrivateKey); ok {
+		return len(k) == ed25519.PrivateKeySize
+	}
+	_, err := signkey.SignerPublicKey(a)
+	return err == nil
 }
 
 // ImportClient talks to an import-mode workload over mutual TLS.
@@ -257,7 +277,7 @@ type ImportClient struct {
 // authority's: the two identities must differ.
 func NewImportClient(
 	address, caFile, certFile, keyFile string,
-	authority ed25519.PublicKey,
+	authority []byte,
 ) (*ImportClient, error) {
 	rootPEM, err := os.ReadFile(caFile)
 	if err != nil {
@@ -289,7 +309,7 @@ func NewImportClient(
 
 func newImportClient(
 	address string,
-	authority ed25519.PublicKey,
+	authority []byte,
 	tlsConfig *tls.Config,
 ) (*ImportClient, error) {
 	u, err := url.Parse(address)
@@ -304,8 +324,7 @@ func newImportClient(
 		if err != nil {
 			return nil, fmt.Errorf("parse TLS client certificate: %w", err)
 		}
-		if key, ok := leaf.PublicKey.(ed25519.PublicKey); ok &&
-			key.Equal(authority) {
+		if isAuthorityCertificate(leaf, authority) {
 			return nil, errors.New(
 				"the provisioning authority must not be the TLS client identity",
 			)

@@ -3,13 +3,14 @@ module github.com/blinklabs-io/bursa/armory
 go 1.26.11
 
 require (
+	filippo.io/edwards25519 v1.2.0
 	github.com/blinklabs-io/gouroboros v0.215.0
+	github.com/cloudflare/circl v1.6.5
 	github.com/fxamacker/cbor/v2 v2.9.6
 	golang.org/x/crypto v0.58.0
 )
 
 require (
-	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/bits-and-blooms/bitset v1.25.0 // indirect
 	github.com/blinklabs-io/plutigo v0.9.7 // indirect
 	github.com/btcsuite/btcd/btcec/v2 v2.5.0 // indirect
