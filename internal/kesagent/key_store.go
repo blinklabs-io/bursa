@@ -94,11 +94,13 @@ type KeySealer struct {
 }
 
 // NewKeySealer parses age recipients and the identity file
-// at identityFile. Both are required: the recipients seal staged keys, the
+// at identityFile. With requirePostQuantum it refuses any recipient that is
+// not a post-quantum hybrid one. Both are required: the recipients seal staged keys, the
 // identities open installed ones.
 func NewKeySealer(
 	recipients []string,
 	identityFile string,
+	requirePostQuantum bool,
 	logger *slog.Logger,
 ) (*KeySealer, error) {
 	if len(recipients) == 0 {
@@ -110,6 +112,11 @@ func NewKeySealer(
 	rs, err := age.ParseRecipients(strings.NewReader(strings.Join(recipients, "\n")))
 	if err != nil {
 		return nil, fmt.Errorf("kesagent: parse age recipients: %w", err)
+	}
+	if requirePostQuantum {
+		if err := config.RequirePostQuantumAgeRecipients(recipients); err != nil {
+			return nil, fmt.Errorf("kesagent: %w", err)
+		}
 	}
 	if logger == nil {
 		logger = slog.Default()

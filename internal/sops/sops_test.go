@@ -235,3 +235,39 @@ func TestMasterKeysWarnsOncePerClassicalRecipient(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, secondBuf.String(), "recipient reported twice")
 }
+
+func TestMasterKeysRequirePostQuantumRefusesClassicalRecipient(t *testing.T) {
+	t.Parallel()
+	classical, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+	hybrid, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+	mixed := classical.Recipient().String() + "," + hybrid.Recipient().String()
+
+	_, err = masterKeys(&config.Config{
+		Age: config.AgeConfig{Recipients: mixed, RequirePostQuantum: true},
+	}, discardLogger())
+	require.ErrorContains(t, err, "age.require_post_quantum")
+	require.ErrorContains(t, err, classical.Recipient().String())
+
+	_, err = EncryptWithConfig([]byte(`{"a":"b"}`), &config.Config{
+		Age: config.AgeConfig{Recipients: mixed, RequirePostQuantum: true},
+	})
+	require.ErrorContains(t, err, "age.require_post_quantum")
+
+	keys, err := masterKeys(&config.Config{
+		Age: config.AgeConfig{
+			Recipients:         hybrid.Recipient().String(),
+			RequirePostQuantum: true,
+		},
+	}, discardLogger())
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+
+	// Default: a classical recipient is still accepted.
+	keys, err = masterKeys(&config.Config{
+		Age: config.AgeConfig{Recipients: mixed},
+	}, discardLogger())
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+}

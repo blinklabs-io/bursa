@@ -187,7 +187,7 @@ func testSealer(t *testing.T) *KeySealer {
 	if err := os.WriteFile(path, []byte(id.String()+"\n"), 0o600); err != nil {
 		t.Fatalf("write identity: %v", err)
 	}
-	s, err := NewKeySealer([]string{id.Recipient().String()}, path, nil)
+	s, err := NewKeySealer([]string{id.Recipient().String()}, path, false, nil)
 	if err != nil {
 		t.Fatalf("NewKeySealer: %v", err)
 	}
@@ -697,17 +697,17 @@ func TestSealerRefusesMismatchedRecord(t *testing.T) {
 
 func TestNewKeySealerRequiresBoth(t *testing.T) {
 	t.Parallel()
-	if _, err := NewKeySealer(nil, "x", nil); err == nil {
+	if _, err := NewKeySealer(nil, "x", false, nil); err == nil {
 		t.Fatal("no recipients accepted")
 	}
 	id, err := age.GenerateX25519Identity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewKeySealer([]string{id.Recipient().String()}, "", nil); err == nil {
+	if _, err := NewKeySealer([]string{id.Recipient().String()}, "", false, nil); err == nil {
 		t.Fatal("no identity file accepted")
 	}
-	if _, err := NewKeySealer([]string{"not-a-recipient"}, "x", nil); err == nil {
+	if _, err := NewKeySealer([]string{"not-a-recipient"}, "x", false, nil); err == nil {
 		t.Fatal("bad recipient accepted")
 	}
 }
@@ -727,7 +727,7 @@ func TestStageRefusesKeyOwnIdentityCannotOpen(t *testing.T) {
 	if err := os.WriteFile(path, []byte(own.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewKeySealer([]string{elsewhere.Recipient().String()}, path, nil)
+	s, err := NewKeySealer([]string{elsewhere.Recipient().String()}, path, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -937,7 +937,7 @@ func TestNewKeySealerRefusesASharedIdentityFile(t *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewKeySealer([]string{id.Recipient().String()}, path, nil); err == nil {
+	if _, err := NewKeySealer([]string{id.Recipient().String()}, path, false, nil); err == nil {
 		t.Fatal("NewKeySealer accepted an identity file readable by others")
 	}
 }
@@ -983,7 +983,7 @@ func sealerFor(
 	if err := os.WriteFile(path, []byte(identity+"\n"), 0o600); err != nil {
 		t.Fatalf("write identity: %v", err)
 	}
-	s, err := NewKeySealer([]string{recipient}, path, logger)
+	s, err := NewKeySealer([]string{recipient}, path, false, logger)
 	if err != nil {
 		t.Fatalf("NewKeySealer: %v", err)
 	}
@@ -1050,11 +1050,45 @@ func TestNewKeySealerIgnoresRecipientComments(t *testing.T) {
 	if _, err := NewKeySealer(
 		[]string{"# backup key", id.Recipient().String()},
 		path,
+		false,
 		slog.New(slog.NewTextHandler(&logs, nil)),
 	); err != nil {
 		t.Fatalf("NewKeySealer: %v", err)
 	}
 	if logs.Len() != 0 {
 		t.Fatalf("comment entry reported as a recipient: %s", logs.String())
+	}
+}
+
+func TestNewKeySealerRequirePostQuantum(t *testing.T) {
+	t.Parallel()
+	classical, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "age-identity.txt")
+	if err := os.WriteFile(path, []byte(hybrid.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mixed := []string{hybrid.Recipient().String(), classical.Recipient().String()}
+
+	_, err = NewKeySealer(mixed, path, true, nil)
+	if err == nil {
+		t.Fatal("classical recipient accepted with require_post_quantum")
+	}
+	for _, want := range []string{"age.require_post_quantum", classical.Recipient().String()} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not contain %q", err, want)
+		}
+	}
+	if _, err := NewKeySealer(mixed[:1], path, true, nil); err != nil {
+		t.Fatalf("hybrid-only recipients refused: %v", err)
+	}
+	if _, err := NewKeySealer(mixed, path, false, nil); err != nil {
+		t.Fatalf("default refused a classical recipient: %v", err)
 	}
 }

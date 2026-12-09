@@ -633,3 +633,34 @@ func TestFileStoreKeySelectionIsFixedAtConstruction(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(onDisk), `"sops"`)
 }
+
+func TestNewStoreRequirePostQuantumRefusesClassicalRecipient(t *testing.T) {
+	t.Parallel()
+	classical, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := func(recipient string, require bool) *config.Config {
+		return &config.Config{
+			Storage: config.StorageConfig{Backend: "file", Dir: t.TempDir()},
+			Age: config.AgeConfig{
+				Recipients:         recipient,
+				RequirePostQuantum: require,
+			},
+		}
+	}
+	_, err = NewStore(cfg(classical.Recipient().String(), true))
+	if err == nil || !strings.Contains(err.Error(), "age.require_post_quantum") {
+		t.Fatalf("err = %v, want it to name age.require_post_quantum", err)
+	}
+	if _, err := NewStore(cfg(hybrid.Recipient().String(), true)); err != nil {
+		t.Fatalf("hybrid recipient refused: %v", err)
+	}
+	if _, err := NewStore(cfg(classical.Recipient().String(), false)); err != nil {
+		t.Fatalf("default refused a classical recipient: %v", err)
+	}
+}
