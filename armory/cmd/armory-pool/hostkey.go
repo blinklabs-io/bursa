@@ -100,6 +100,9 @@ func generateHostKey(alg string) (typ string, pub, seed []byte, err error) {
 			return "", nil, nil, err
 		}
 
+		// Seed returns a copy, so the expanded key is cleared here
+		defer clear(priv)
+
 		return hostkey.Type, p, priv.Seed(), nil
 	case algMLDSA65:
 		var s [mldsa65.SeedSize]byte
@@ -108,7 +111,8 @@ func generateHostKey(alg string) (typ string, pub, seed []byte, err error) {
 			return "", nil, nil, err
 		}
 
-		p, _ := mldsa65.NewKeyFromSeed(&s)
+		p, sk := mldsa65.NewKeyFromSeed(&s)
+		*sk = mldsa65.PrivateKey{}
 
 		return hostkey.TypeMLDSA65, p.Bytes(), s[:], nil
 	}
