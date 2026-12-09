@@ -59,7 +59,7 @@ func TestLoadStagedKeyIdentity(t *testing.T) {
 		t.Parallel()
 		id, err := loadStagedKeyIdentity(config.KESAgentConfig{Mode: kesagent.ModeSign})
 		if id != nil || err != nil {
-			t.Fatalf("got %v, %v; want nil, nil", id, err)
+			t.Fatalf("got key=%t, err=%v; want no key and no error", id != nil, err)
 		}
 	})
 	t.Run("valid seed attests under its public key", func(t *testing.T) {
@@ -103,7 +103,7 @@ func TestLoadStagedKeyIdentity(t *testing.T) {
 		}
 		for name, kc := range cases {
 			if id, err := loadStagedKeyIdentity(kc); err == nil || id != nil {
-				t.Errorf("%s: got %v, %v; want an error", name, id, err)
+				t.Errorf("%s: got key=%t, err=%v; want an error", name, id != nil, err)
 			}
 		}
 	})

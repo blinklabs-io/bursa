@@ -296,8 +296,9 @@ cold key, with the key's SPKI. The TLS key is the identity because its SPKI
 SHA-256 (`server_spki_sha256`, logged at startup) is already what clients pin.
 It is ed25519, ECDSA or RSA, whatever the certificate carries, unless a
 post-quantum identity key is configured below. Without a TLS
-listener (serve-key mode, or `attested_plaintext`) the agent has no such key and
-returns no attestation; rotation then relies on the signer's `kes_vkeys` list.
+listener (serve-key mode, or `attested_plaintext`) and without that key, the
+agent has no identity key and returns no attestation; rotation then relies on
+the signer's `kes_vkeys` list.
 
 #### Post-quantum identity key
 

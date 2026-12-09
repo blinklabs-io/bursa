@@ -15,6 +15,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/sha256"
@@ -43,9 +44,6 @@ import (
 	"github.com/blinklabs-io/bursa/internal/signer/watermark"
 	"github.com/blinklabs-io/bursa/internal/version"
 	"github.com/blinklabs-io/gouroboros/cbor"
-	// ML-DSA is provided by circl because the standard library's crypto/mldsa
-	// requires Go 1.27. Swap this import for crypto/mldsa once the module's
-	// minimum Go version is 1.27.
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
@@ -584,6 +582,11 @@ func attestedListener(
 	return tls.NewListener(ln, tlsCfg), fingerprint, identity, nil
 }
 
+var errStagedKeySeedFormat = fmt.Errorf(
+	"the key file must hold %d hex characters (a %d-byte ML-DSA-65 seed)",
+	hex.EncodedLen(mldsa65.SeedSize), mldsa65.SeedSize,
+)
+
 // loadStagedKeyIdentity reads the optional ML-DSA-65 key that signs staged-key
 // attestations: the hex of its 32-byte FIPS 204 seed, in a private file. It
 // returns nil when none is configured.
@@ -601,16 +604,18 @@ func loadStagedKeyIdentity(kc config.KESAgentConfig) (crypto.Signer, error) {
 		return nil, err
 	}
 	defer clear(raw)
-	seedHex := strings.TrimSpace(string(raw))
-	seed, err := hex.DecodeString(seedHex)
-	if err != nil || len(seed) != mldsa65.SeedSize {
-		return nil, fmt.Errorf(
-			"the key file must hold %d hex characters (a %d-byte ML-DSA-65 seed)",
-			2*mldsa65.SeedSize, mldsa65.SeedSize,
-		)
+	// Decode in place from the file bytes: a string copy of the seed could
+	// not be wiped.
+	seedHex := bytes.TrimSpace(raw)
+	var seed [mldsa65.SeedSize]byte
+	defer clear(seed[:])
+	if len(seedHex) != hex.EncodedLen(mldsa65.SeedSize) {
+		return nil, errStagedKeySeedFormat
 	}
-	defer clear(seed)
-	_, sk := mldsa65.NewKeyFromSeed((*[mldsa65.SeedSize]byte)(seed))
+	if _, err := hex.Decode(seed[:], seedHex); err != nil {
+		return nil, errStagedKeySeedFormat
+	}
+	_, sk := mldsa65.NewKeyFromSeed(&seed)
 	return sk, nil
 }
 

@@ -196,7 +196,9 @@ signer:
           # keys. An opcert request then carries the attestation printed by
           # `bursa kes-agent control gen-staged-key --attestation-out`, and any
           # key that agent staged for this cold key is certified without an
-          # entry above. spki_sha256 is the agent's logged server_spki_sha256.
+          # entry above. spki_sha256 is the agent's logged server_spki_sha256,
+          # or the attestation_spki_sha256 printed by gen-staged-key for an agent
+          # with an ML-DSA-65 staged_key_attestation_key_file.
           kes_agents:
             - spki_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
               profile: "pool-a"   # optional: only this agent profile
