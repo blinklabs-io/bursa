@@ -41,7 +41,7 @@ func TestAgentMLDSA65StagedKeyAttestationAdmittedBySigner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, identity, err := mldsa65.GenerateKey(rand.Reader)
+	identityPub, identity, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +79,16 @@ func TestAgentMLDSA65StagedKeyAttestationAdmittedBySigner(t *testing.T) {
 	att := reply.StagedKeyAttestation
 	if att == nil {
 		t.Fatal("agent with an ML-DSA-65 identity key returned no attestation")
+	}
+	// The SPKI ends with the BIT STRING holding the raw public key, so this
+	// binds the attestation, which the ACL verifies under its SPKI, to the
+	// configured identity.
+	rawPub, err := identityPub.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasSuffix(att.SPKI, rawPub) {
+		t.Fatal("attestation SPKI is not the configured ML-DSA-65 identity")
 	}
 
 	coldHash := backend.HashPublicKey(coldPub)
