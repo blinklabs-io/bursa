@@ -143,6 +143,9 @@ kes_agent:
   # attested_tls_cert_file: "/run/secrets/kes-agent/tls.crt"
   # attested_tls_key_file: "/run/secrets/kes-agent/tls.key"
   # attested_client_ca_file: "/run/secrets/kes-agent/dingo-ca.pem"
+  # Optional ML-DSA-65 key (64 hex characters, the FIPS 204 seed) that signs
+  # staged-key attestations in place of the TLS key. Sign mode only.
+  # staged_key_attestation_key_file: "/run/secrets/kes-agent/attest.key"
   # Plain TCP cannot establish a signing identity and therefore cannot admit a
   # signing session.
   # attested_plaintext: false

@@ -294,9 +294,32 @@ a signature by the listener's TLS key over `bursa-kes-agent-staged-key-v1`, the
 profile name, the staged KES verification key and the hash of the profile's
 cold key, with the key's SPKI. The TLS key is the identity because its SPKI
 SHA-256 (`server_spki_sha256`, logged at startup) is already what clients pin.
-It is ed25519, ECDSA or RSA, whatever the certificate carries. Without a TLS
+It is ed25519, ECDSA or RSA, whatever the certificate carries, unless a
+post-quantum identity key is configured below. Without a TLS
 listener (serve-key mode, or `attested_plaintext`) the agent has no such key and
 returns no attestation; rotation then relies on the signer's `kes_vkeys` list.
+
+#### Post-quantum identity key
+
+Go's TLS cannot use an ML-DSA certificate, so the TLS key stays classical. To
+attest with a post-quantum key instead, set `staged_key_attestation_key_file`
+(env `KESAGENT_STAGED_KEY_ATTESTATION_KEY_FILE`) in sign mode. The file holds
+the 32-byte FIPS 204 seed of an ML-DSA-65 key as 64 hex characters and must be
+private to the agent's user:
+
+```sh
+umask 077
+head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \n' > /etc/bursa/attest.key
+```
+
+With it set, `gen-staged-key` attestations are signed with that key, with an
+empty ML-DSA context over the same `bursa-kes-agent-staged-key-v1` message,
+and carry its SubjectPublicKeyInfo (RFC 9881, id-ML-DSA-65
+`2.16.840.1.101.3.4.3.18`, 1974 bytes). The signature is 3309 bytes. The
+attestation key does not need a TLS listener. Its SPKI SHA-256 is not
+`server_spki_sha256`: read it from `attestation_spki_sha256` in the output of
+`bursa kes-agent control --config <file> gen-staged-key` and pin that in the signer grant.
+Unset, the TLS key remains the identity.
 
 A signer that lists this agent under `opcerts[].kes_agents` certifies the
 staged key from the attestation alone; see the signer

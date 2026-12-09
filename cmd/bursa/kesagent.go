@@ -43,6 +43,10 @@ import (
 	"github.com/blinklabs-io/bursa/internal/signer/watermark"
 	"github.com/blinklabs-io/bursa/internal/version"
 	"github.com/blinklabs-io/gouroboros/cbor"
+	// ML-DSA is provided by circl because the standard library's crypto/mldsa
+	// requires Go 1.27. Swap this import for crypto/mldsa once the module's
+	// minimum Go version is 1.27.
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 )
@@ -217,6 +221,11 @@ func runKesAgent(configFile string) int {
 		)
 		return 1
 	}
+	stagedKeyIdentity, err := loadStagedKeyIdentity(kc)
+	if err != nil {
+		logger.Error("invalid kes_agent.staged_key_attestation_key_file", "error", err)
+		return 1
+	}
 	if kc.ServiceSocket == "" || kc.ControlSocket == "" {
 		logger.Error(
 			"kes_agent.service_socket and kes_agent.control_socket are required",
@@ -313,6 +322,9 @@ func runKesAgent(configFile string) int {
 		return 1
 	}
 	defer agent.Close()
+	if stagedKeyIdentity != nil {
+		agent.SetStagedKeyIdentity(stagedKeyIdentity)
+	}
 	if metricsSrv != nil {
 		// A nil *kesAgentStore in the interface would not compare nil.
 		var pinger watermark.Pinger
@@ -365,8 +377,11 @@ func runKesAgent(configFile string) int {
 			return 1
 		}
 		// Set before ServeControl starts, so every gen-staged-key reply the
-		// agent serves is attested.
-		agent.SetStagedKeyIdentity(identity)
+		// agent serves is attested. A configured ML-DSA-65 key replaces the
+		// TLS key as the identity.
+		if stagedKeyIdentity == nil {
+			agent.SetStagedKeyIdentity(identity)
+		}
 		attestedCfg, err = attestedServiceConfig(kc)
 		if err != nil {
 			logger.Error("invalid attested KES configuration", "error", err)
@@ -567,6 +582,36 @@ func attestedListener(
 		return nil, "", nil, err
 	}
 	return tls.NewListener(ln, tlsCfg), fingerprint, identity, nil
+}
+
+// loadStagedKeyIdentity reads the optional ML-DSA-65 key that signs staged-key
+// attestations: the hex of its 32-byte FIPS 204 seed, in a private file. It
+// returns nil when none is configured.
+func loadStagedKeyIdentity(kc config.KESAgentConfig) (crypto.Signer, error) {
+	if kc.StagedKeyAttestationKeyFile == "" {
+		return nil, nil
+	}
+	if kc.Mode != kesagent.ModeSign {
+		return nil, errors.New(
+			"kes_agent.staged_key_attestation_key_file requires sign mode",
+		)
+	}
+	raw, err := bursa.ReadSecretKeyFile(kc.StagedKeyAttestationKeyFile)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(raw)
+	seedHex := strings.TrimSpace(string(raw))
+	seed, err := hex.DecodeString(seedHex)
+	if err != nil || len(seed) != mldsa65.SeedSize {
+		return nil, fmt.Errorf(
+			"the key file must hold %d hex characters (a %d-byte ML-DSA-65 seed)",
+			2*mldsa65.SeedSize, mldsa65.SeedSize,
+		)
+	}
+	defer clear(seed)
+	_, sk := mldsa65.NewKeyFromSeed((*[mldsa65.SeedSize]byte)(seed))
+	return sk, nil
 }
 
 // kesAgentStoreOpenTimeout bounds connecting to the shared guard store and
