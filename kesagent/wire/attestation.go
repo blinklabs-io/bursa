@@ -219,6 +219,11 @@ func (a *StagedKeyAttestation) SPKISHA256() [sha256.Size]byte {
 	return sha256.Sum256(a.SPKI)
 }
 
+// IsMLDSA65 reports whether the attestation's SPKI names an ML-DSA-65 key.
+func (a *StagedKeyAttestation) IsMLDSA65() bool {
+	return a != nil && isMLDSA65SPKI(a.SPKI)
+}
+
 // Verify checks the field sizes and the signature under a.SPKI. It does not
 // decide whether the identity is trusted, nor whether the attested key,
 // pool or profile are the ones wanted; the caller compares those.

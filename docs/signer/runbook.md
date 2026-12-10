@@ -175,6 +175,14 @@ one cold key, or an opcert entry with neither `kes_vkeys` nor `kes_agents`.
 An attestation proves which agent generated the key, not that the caller is
 entitled to the cold key; the caller grant still decides that.
 
+Set `signer.require_mldsa65_staged_key_attestation: true` (env
+`SIGNER_REQUIRE_MLDSA65_STAGED_KEY_ATTESTATION`) to accept only ML-DSA-65
+attestations. A request carrying a classical (ed25519, ECDSA, RSA)
+attestation is then refused with 403 and `opcert attestation refused:
+attestation is not signed by an ML-DSA-65 key`, even from a pinned agent and
+even when the KES key is also listed in `kes_vkeys`. A request without an
+attestation is still decided by its `kes_vkeys` grant. It defaults to false.
+
 ## 4. TLS
 
 The signer serves server-side TLS when both `tls_cert_file` and `tls_key_file`

@@ -29,6 +29,7 @@ import (
 	"github.com/blinklabs-io/bursa/internal/kesagent"
 	"github.com/blinklabs-io/bursa/internal/signer"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
+	"github.com/blinklabs-io/bursa/kesagent/wire"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
@@ -116,5 +117,68 @@ func TestAgentMLDSA65StagedKeyAttestationAdmittedBySigner(t *testing.T) {
 		"alice", coldHash, bytes.Repeat([]byte{1}, 32), att,
 	); !errors.Is(err, ErrAttestationKESKey) {
 		t.Fatalf("err = %v, want ErrAttestationKESKey", err)
+	}
+}
+
+// With the signer setting on, a classical attestation is refused with its own
+// error even from a pinned agent; an ML-DSA-65 one is admitted. With it off
+// (the default) the same classical attestation is admitted.
+func TestAuthorizeAttestedOpCertRequireMLDSA65(t *testing.T) {
+	t.Parallel()
+	coldPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coldHash := backend.HashPublicKey(coldPub)
+	kesVKey := bytes.Repeat([]byte{7}, 32)
+	_, pqIdentity, err := mldsa65.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, classicalIdentity, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq, err := wire.SignStagedKey(pqIdentity, "p", kesVKey, coldHash[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	classical, err := wire.SignStagedKey(classicalIdentity, "p", kesVKey, coldHash[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	newACL := func(require bool) *CallerACL {
+		acl := NewCallerACL(map[string]signer.CallerGrant{
+			"alice": {
+				Keys: []backend.KeyHash{coldHash},
+				KESAgents: map[backend.KeyHash][]signer.KESAgentPin{
+					coldHash: {
+						{SPKISHA256: pq.SPKISHA256()},
+						{SPKISHA256: classical.SPKISHA256()},
+					},
+				},
+			},
+		})
+		acl.SetRequireMLDSA65Attestation(require)
+		return acl
+	}
+	cases := []struct {
+		name    string
+		require bool
+		att     *wire.StagedKeyAttestation
+		want    error
+	}{
+		{"default admits classical", false, classical, nil},
+		{"default admits ML-DSA-65", false, pq, nil},
+		{"required refuses classical", true, classical, ErrAttestationNotMLDSA65},
+		{"required admits ML-DSA-65", true, pq, nil},
+	}
+	for _, c := range cases {
+		err := newACL(c.require).AuthorizeAttestedOpCert(
+			"alice", coldHash, kesVKey, c.att,
+		)
+		if !errors.Is(err, c.want) || (c.want == nil && err != nil) {
+			t.Errorf("%s: err = %v, want %v", c.name, err, c.want)
+		}
 	}
 }
