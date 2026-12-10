@@ -36,6 +36,9 @@ signer:
   # mTLS takes precedence over request-signing and JWT.
   # client_ca_cert: "/etc/bursa/signer/tls/client-ca.crt"   # env: SIGNER_CLIENT_CA_CERT
   # require_client_cert: false   # env: SIGNER_REQUIRE_CLIENT_CERT
+  # Accept only ML-DSA-65 staged-key attestations on opcert requests
+  # (default false).
+  # require_mldsa65_staged_key_attestation: false   # env: SIGNER_REQUIRE_MLDSA65_STAGED_KEY_ATTESTATION
   #   true  -> every connection MUST present a verified client cert.
   #   false -> client cert optional; connections without one fall through to
   #            the next configured auth mode.

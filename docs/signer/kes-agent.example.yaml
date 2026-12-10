@@ -141,6 +141,9 @@ kes_agent:
   # The file must be private to the agent's user; group or other access is
   # refused.
   # staged_key_attestation_key_file: "/run/secrets/kes-agent/attest.key"
+  # Refuse to start in sign mode without the key file above, rather than
+  # attesting with the classical TLS key (default false).
+  # require_staged_key_attestation_key: false   # env: KESAGENT_REQUIRE_STAGED_KEY_ATTESTATION_KEY
 
   # Optional remote sign service for Dingo. This is available only in sign
   # mode. With several profiles, each session selects one profile when it is

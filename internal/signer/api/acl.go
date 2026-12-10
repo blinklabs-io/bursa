@@ -39,6 +39,9 @@ var (
 	ErrAttestationAgentUntrusted = errors.New(
 		"attestation signer is not a trusted KES agent for this cold key",
 	)
+	ErrAttestationNotMLDSA65 = errors.New(
+		"attestation is not signed by an ML-DSA-65 key",
+	)
 	ErrAttestationProfile = errors.New(
 		"attestation is from a different agent profile than the grant allows",
 	)
@@ -49,6 +52,16 @@ var (
 // unlisted callers are denied all keys (fail closed).
 type CallerACL struct {
 	byCaller map[string]callerGrant
+	// requireMLDSA65 refuses staged-key attestations that are not signed by
+	// an ML-DSA-65 key.
+	requireMLDSA65 bool
+}
+
+// SetRequireMLDSA65Attestation makes AuthorizeAttestedOpCert accept only
+// ML-DSA-65 staged-key attestations. It must be called before the ACL is
+// shared between goroutines.
+func (a *CallerACL) SetRequireMLDSA65Attestation(require bool) {
+	a.requireMLDSA65 = require
 }
 
 type callerGrant struct {
@@ -137,6 +150,9 @@ func (a *CallerACL) AuthorizeAttestedOpCert(
 	}
 	if err := att.Verify(); err != nil {
 		return err
+	}
+	if a.requireMLDSA65 && !att.IsMLDSA65() {
+		return ErrAttestationNotMLDSA65
 	}
 	if !bytes.Equal(att.KESVKey, kesVKey) {
 		return ErrAttestationKESKey

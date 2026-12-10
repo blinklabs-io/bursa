@@ -327,6 +327,9 @@ key.`,
 				os.Exit(1)
 			}
 			acl := api.NewCallerACL(aclMap)
+			acl.SetRequireMLDSA65Attestation(
+				cfg.Signer.RequireMLDSA65StagedKeyAttestation,
+			)
 			if !acl.Restricted() {
 				logger.Warn(
 					"no signer.callers configured; any valid token may use any configured key",

@@ -221,7 +221,7 @@ func runKesAgent(configFile string) int {
 	}
 	stagedKeyIdentity, err := loadStagedKeyIdentity(kc)
 	if err != nil {
-		logger.Error("invalid kes_agent.staged_key_attestation_key_file", "error", err)
+		logger.Error("invalid kes_agent staged-key attestation key", "error", err)
 		return 1
 	}
 	if kc.ServiceSocket == "" || kc.ControlSocket == "" {
@@ -596,8 +596,22 @@ var errStagedKeySeedFormat = fmt.Errorf(
 
 // loadStagedKeyIdentity reads the optional ML-DSA-65 key that signs staged-key
 // attestations: the hex of its 32-byte FIPS 204 seed, in a private file. It
-// returns nil when none is configured.
+// returns nil when none is configured, unless require_staged_key_attestation_key
+// is set, which refuses a missing key rather than leaving the attestation to
+// the classical TLS key.
 func loadStagedKeyIdentity(kc config.KESAgentConfig) (crypto.Signer, error) {
+	if kc.RequireStagedKeyAttestationKey {
+		if kc.Mode != kesagent.ModeSign {
+			return nil, errors.New(
+				"kes_agent.require_staged_key_attestation_key requires sign mode",
+			)
+		}
+		if kc.StagedKeyAttestationKeyFile == "" {
+			return nil, errors.New(
+				"kes_agent.require_staged_key_attestation_key requires kes_agent.staged_key_attestation_key_file",
+			)
+		}
+	}
 	if kc.StagedKeyAttestationKeyFile == "" {
 		return nil, nil
 	}
