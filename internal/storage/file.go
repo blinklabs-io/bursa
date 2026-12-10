@@ -60,7 +60,10 @@ func newFileStore(baseDir string, cfg *config.Config) *FileStore {
 		sopsConfig: config.Config{
 			Google: config.GoogleConfig{ResourceId: cfg.Google.ResourceId},
 			Aws:    config.AwsConfig{KMSKeyARN: cfg.Aws.KMSKeyARN},
-			Age:    config.AgeConfig{Recipients: cfg.Age.Recipients},
+			Age: config.AgeConfig{
+				Recipients:         cfg.Age.Recipients,
+				RequirePostQuantum: cfg.Age.RequirePostQuantum,
+			},
 		},
 	}
 }

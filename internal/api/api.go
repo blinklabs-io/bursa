@@ -714,6 +714,15 @@ func configuredWalletStoreWithFactory(
 	cfg *config.Config,
 	newStore func(*config.Config) (storage.Store, error),
 ) (legacyWalletStore, error) {
+	// Checked here as well as in storage.NewStore: the legacy store below is
+	// built without it and would only refuse on its first save.
+	if cfg.Age.RequirePostQuantum {
+		if err := config.RequirePostQuantumAgeRecipients(
+			strings.Split(cfg.Age.Recipients, ","),
+		); err != nil {
+			return nil, fmt.Errorf("initialize wallet storage: %w", err)
+		}
+	}
 	if !walletStorageConfigured(cfg) {
 		return nil, nil
 	}

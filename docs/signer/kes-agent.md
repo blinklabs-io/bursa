@@ -343,6 +343,14 @@ unless they share a certificate. With `staged_key_attestation_key_file` set, the
 ML-DSA-65 key is the identity instead: pin the `attestation_spki_sha256` of each
 replica with a distinct seed, even when they share a TLS certificate.
 
+To make that key mandatory, set `require_staged_key_attestation_key: true`
+(env `KESAGENT_REQUIRE_STAGED_KEY_ATTESTATION_KEY`). In sign mode the agent
+then refuses to start without `staged_key_attestation_key_file` instead of
+attesting with the classical TLS key; in `serve-key` mode the setting is
+refused. It defaults to false. A signer that should accept only ML-DSA-65
+attestations sets `signer.require_mldsa65_staged_key_attestation` (see the
+[runbook](runbook.md#caller-acl)).
+
 ## Period guard
 
 The agent enforces a monotonic non-decreasing floor on the KES period it will
@@ -511,6 +519,11 @@ Use post-quantum hybrid `age1pq1...` recipients. Classical X25519 `age1...`
 recipients are still accepted, and the agent logs a warning naming each one at
 startup: a key sealed to one can be decrypted later by an adversary who keeps
 the ciphertext and can break X25519.
+
+To refuse them, set `age.require_post_quantum: true` (or
+`AGE_REQUIRE_POST_QUANTUM=true`). The agent then fails at startup with an
+error naming the setting when `age_recipients` holds any recipient that is not
+`age1pq1...`.
 
 `age_recipients` and `age_identity_file` are set together and only with
 `type: postgres` or `type: sqlite`. Like other secret key files, `age_identity_file` is refused

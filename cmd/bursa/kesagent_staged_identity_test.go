@@ -141,3 +141,40 @@ func TestStagedKeyAttestationIdentityPrecedence(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadStagedKeyIdentityRequired(t *testing.T) {
+	t.Parallel()
+	seedHex := strings.Repeat("ab", mldsa65.SeedSize)
+
+	t.Run("sign mode without a key file is refused", func(t *testing.T) {
+		t.Parallel()
+		id, err := loadStagedKeyIdentity(config.KESAgentConfig{
+			Mode:                           kesagent.ModeSign,
+			RequireStagedKeyAttestationKey: true,
+		})
+		if err == nil || id != nil {
+			t.Fatalf("got key=%t, err=%v; want an error and no key", id != nil, err)
+		}
+		if !strings.Contains(err.Error(), "staged_key_attestation_key_file") {
+			t.Fatalf("error does not name the missing key file: %v", err)
+		}
+	})
+	t.Run("serve-key mode is refused", func(t *testing.T) {
+		t.Parallel()
+		if _, err := loadStagedKeyIdentity(config.KESAgentConfig{
+			Mode:                           kesagent.ModeServeKey,
+			RequireStagedKeyAttestationKey: true,
+		}); err == nil {
+			t.Fatal("want an error")
+		}
+	})
+	t.Run("sign mode with a key file loads it", func(t *testing.T) {
+		t.Parallel()
+		kc := signKC(writeSeedFile(t, seedHex, 0o600))
+		kc.RequireStagedKeyAttestationKey = true
+		id, err := loadStagedKeyIdentity(kc)
+		if err != nil || id == nil {
+			t.Fatalf("got key=%t, err=%v; want a key", id != nil, err)
+		}
+	})
+}

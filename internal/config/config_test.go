@@ -164,6 +164,37 @@ kes_agent:
 	}
 }
 
+func TestAgeRequirePostQuantumEnv(t *testing.T) {
+	previous := globalConfig
+	t.Cleanup(func() { globalConfig = previous })
+	t.Setenv("AGE_REQUIRE_POST_QUANTUM", "true")
+	globalConfig = defaultConfig()
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.Age.RequirePostQuantum {
+		t.Fatal("AGE_REQUIRE_POST_QUANTUM was not loaded")
+	}
+}
+
+func TestLoadConfigFile_AgeRequirePostQuantum(t *testing.T) {
+	previous := globalConfig
+	t.Cleanup(func() { globalConfig = previous })
+	configPath := filepath.Join(t.TempDir(), "bursa.yml")
+	if err := os.WriteFile(configPath, []byte("age:\n  require_post_quantum: true\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	globalConfig = defaultConfig()
+	cfg, err := LoadConfigFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadConfigFile: %v", err)
+	}
+	if !cfg.Age.RequirePostQuantum {
+		t.Fatal("age.require_post_quantum was not loaded")
+	}
+}
+
 func TestLoadConfigFile_SignerSection(t *testing.T) {
 	yaml := `
 signer:

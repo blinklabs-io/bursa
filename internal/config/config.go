@@ -106,6 +106,10 @@ type KESAgentConfig struct {
 	// seed (64 hex characters) that signs staged-key attestations in sign mode
 	// instead of the TLS certificate key. A signer grant pins its SPKI.
 	StagedKeyAttestationKeyFile string `yaml:"staged_key_attestation_key_file" envconfig:"KESAGENT_STAGED_KEY_ATTESTATION_KEY_FILE"`
+	// RequireStagedKeyAttestationKey makes sign mode refuse to start without
+	// staged_key_attestation_key_file, rather than attesting with the attested
+	// listener's classical TLS key. Defaults to false.
+	RequireStagedKeyAttestationKey bool `yaml:"require_staged_key_attestation_key" envconfig:"KESAGENT_REQUIRE_STAGED_KEY_ATTESTATION_KEY"`
 	// AttestationProvider identifies the verifier the producer must use.
 	AttestationProvider string `yaml:"attestation_provider"    envconfig:"KESAGENT_ATTESTATION_PROVIDER"`
 	// AttesterAddress is an HTTPS, loopback HTTP, or Unix-socket provider adapter
@@ -211,6 +215,9 @@ type SignerConfig struct {
 	// key exchange, so a client without it is refused instead of negotiating a
 	// classical exchange. It needs tls_cert_file and tls_key_file.
 	RequireHybridTLS bool `yaml:"require_hybrid_tls"          envconfig:"SIGNER_REQUIRE_HYBRID_TLS"`
+	// RequireMLDSA65StagedKeyAttestation makes the opcert endpoint accept only
+	// ML-DSA-65 staged-key attestations. Defaults to false.
+	RequireMLDSA65StagedKeyAttestation bool `yaml:"require_mldsa65_staged_key_attestation" envconfig:"SIGNER_REQUIRE_MLDSA65_STAGED_KEY_ATTESTATION"`
 	// RequestSignSkewSeconds is the ± timestamp window (seconds) accepted for
 	// authorized-keys request signatures. Zero uses the 60s default.
 	RequestSignSkewSeconds int `yaml:"request_sign_skew_seconds"   envconfig:"SIGNER_REQUEST_SIGN_SKEW_SECONDS"`
@@ -399,6 +406,11 @@ type AwsConfig struct {
 // SOPS_AGE_KEY_FILE.
 type AgeConfig struct {
 	Recipients string `yaml:"recipients" envconfig:"AGE_RECIPIENTS"`
+	// RequirePostQuantum refuses every age recipient that is not a
+	// post-quantum hybrid (age1pq1...) recipient, for SOPS wallet storage and
+	// for kes_agent.store.age_recipients. Unset, such recipients only log a
+	// warning.
+	RequirePostQuantum bool `yaml:"require_post_quantum" envconfig:"AGE_REQUIRE_POST_QUANTUM"`
 }
 
 type LoggingConfig struct {
