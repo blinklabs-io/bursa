@@ -1085,6 +1085,16 @@ func TestNewKeySealerRequirePostQuantum(t *testing.T) {
 			t.Fatalf("error %q does not contain %q", err, want)
 		}
 	}
+	// age.ParseRecipients reads every line of an entry, so a classical line
+	// after a hybrid one must not hide behind the entry's prefix.
+	multiline := []string{mixed[0] + "\n" + mixed[1]}
+	_, err = NewKeySealer(multiline, path, true, nil)
+	if err == nil {
+		t.Fatal("classical line in a multiline entry accepted with require_post_quantum")
+	}
+	if !strings.Contains(err.Error(), classical.Recipient().String()) {
+		t.Fatalf("error %q does not name the classical line", err)
+	}
 	if _, err := NewKeySealer(mixed[:1], path, true, nil); err != nil {
 		t.Fatalf("hybrid-only recipients refused: %v", err)
 	}

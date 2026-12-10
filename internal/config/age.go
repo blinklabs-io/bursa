@@ -24,17 +24,21 @@ const agePostQuantumPrefix = "age1pq1"
 
 // ClassicalAgeRecipients returns the entries of recipients that are not
 // post-quantum hybrid (age1pq1...) recipients: X25519, SSH, and plugin
-// recipients. Entries are trimmed; blank ones and "#" comments, which age
-// recipient files ignore, are skipped.
+// recipients. Each entry is classified line by line, because
+// age.ParseRecipients encrypts to every line of a multiline entry. Lines are
+// trimmed; blank ones and "#" comments, which age recipient files ignore, are
+// skipped.
 func ClassicalAgeRecipients(recipients []string) []string {
 	var out []string
-	for _, r := range recipients {
-		r = strings.TrimSpace(r)
-		if r == "" || strings.HasPrefix(r, "#") ||
-			strings.HasPrefix(r, agePostQuantumPrefix) {
-			continue
+	for _, entry := range recipients {
+		for r := range strings.SplitSeq(entry, "\n") {
+			r = strings.TrimSpace(r)
+			if r == "" || strings.HasPrefix(r, "#") ||
+				strings.HasPrefix(r, agePostQuantumPrefix) {
+				continue
+			}
+			out = append(out, r)
 		}
-		out = append(out, r)
 	}
 	return out
 }

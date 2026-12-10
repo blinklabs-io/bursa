@@ -264,6 +264,17 @@ func TestMasterKeysRequirePostQuantumRefusesClassicalRecipient(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, keys, 1)
 
+	// A newline inside one comma-separated entry must not let a classical
+	// recipient follow a hybrid one.
+	_, err = masterKeys(&config.Config{
+		Age: config.AgeConfig{
+			Recipients: hybrid.Recipient().String() + "\n" +
+				classical.Recipient().String(),
+			RequirePostQuantum: true,
+		},
+	}, discardLogger())
+	require.Error(t, err)
+
 	// Default: a classical recipient is still accepted.
 	keys, err = masterKeys(&config.Config{
 		Age: config.AgeConfig{Recipients: mixed},

@@ -33,6 +33,16 @@ func TestClassicalAgeRecipients(t *testing.T) {
 		{"ssh", []string{"ssh-ed25519 AAAA"}, []string{"ssh-ed25519 AAAA"}},
 		{"blank", []string{"", "  "}, nil},
 		{"comment", []string{"# backup key", "age1pq1abc"}, nil},
+		{
+			"multiline hybrid first",
+			[]string{"age1pq1abc\nage1classical"},
+			[]string{"age1classical"},
+		},
+		{
+			"multiline crlf",
+			[]string{"# note\r\nage1pq1abc\r\n ssh-ed25519 AAAA\r\n"},
+			[]string{"ssh-ed25519 AAAA"},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
