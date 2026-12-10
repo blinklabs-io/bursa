@@ -895,6 +895,11 @@ func TestStartRequireHybridTLSRefusesClassicalOnlyClient(t *testing.T) {
 	if err == nil {
 		_ = conn.Close()
 	}
+	// A received alert is a "remote error"; a dial failure is also a
+	// *net.OpError, so the Op is what pins the refusal to the server.
+	var opErr *net.OpError
+	require.ErrorAs(t, err, &opErr)
+	assert.Equal(t, "remote error", opErr.Op)
 	require.ErrorContains(t, err, "handshake failure")
 }
 
