@@ -185,7 +185,7 @@ on.
 | `BURSA_REMOTE_SUBMIT_URL` | unset | Public HTTPS origin clients use for the remote submission listener. |
 | `BURSA_REMOTE_SUBMIT_TLS_CERT` | unset | TLS certificate chain for the remote submission listener. |
 | `BURSA_REMOTE_SUBMIT_TLS_KEY` | unset | Private key for the remote submission listener certificate. |
-| `BURSA_REMOTE_SUBMIT_REQUIRE_HYBRID_TLS` | `false` | Offers only the hybrid X25519MLKEM768 key exchange on the remote submission listener and refuses a client without it. Needs the other remote submission variables. |
+| `BURSA_REMOTE_SUBMIT_REQUIRE_HYBRID_TLS` | `false` | Offers only the hybrid X25519MLKEM768 key exchange on the remote submission listener and refuses a client without it. Needs the other remote submission variables; a value that is not a boolean stops the wallet. |
 
 The desktop binary serves on `127.0.0.1:8090`. Wallet API routes require the
 process-local session capability carried in the launch URL. Loopback, Host, and

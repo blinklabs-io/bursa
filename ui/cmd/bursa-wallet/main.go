@@ -75,6 +75,14 @@ func run() error {
 		"genesis",
 	)
 
+	requireHybridTLS, err := envBoolStrict(
+		"BURSA_REMOTE_SUBMIT_REQUIRE_HYBRID_TLS",
+		false,
+	)
+	if err != nil {
+		return err
+	}
+
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
 		syscall.SIGINT,
@@ -101,7 +109,7 @@ func run() error {
 			TLSCertFile: os.Getenv("BURSA_REMOTE_SUBMIT_TLS_CERT"),
 			TLSKeyFile:  os.Getenv("BURSA_REMOTE_SUBMIT_TLS_KEY"),
 			// Opt-in: the default still accepts a classical TLS 1.3 client.
-			RequireHybridTLS: envBool("BURSA_REMOTE_SUBMIT_REQUIRE_HYBRID_TLS", false),
+			RequireHybridTLS: requireHybridTLS,
 		},
 		LogFilePath: logFilePath,
 	})
@@ -188,4 +196,18 @@ func envBool(key string, def bool) bool {
 		return def
 	}
 	return b
+}
+
+// envBoolStrict is envBool for a security setting: an unparseable value is an
+// error rather than the default, so a typo cannot silently leave it off.
+func envBoolStrict(key string, def bool) (bool, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%s: %q is not a boolean", key, v)
+	}
+	return b, nil
 }
