@@ -94,9 +94,9 @@ type KeySealer struct {
 }
 
 // NewKeySealer parses age recipients and the identity file
-// at identityFile. With requirePostQuantum it refuses any recipient that is
-// not a post-quantum hybrid one. Both are required: the recipients seal staged keys, the
-// identities open installed ones.
+// at identityFile. Both are required: the recipients seal staged keys, the
+// identities open installed ones. With requirePostQuantum it refuses any
+// recipient that is not a post-quantum hybrid one.
 func NewKeySealer(
 	recipients []string,
 	identityFile string,

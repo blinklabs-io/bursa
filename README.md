@@ -160,9 +160,9 @@ age identities.
 By default an age recipient that is not a post-quantum hybrid (`age1pq1...`)
 recipient, such as X25519, SSH or plugin, is accepted and logged as a warning.
 Set `age.require_post_quantum: true` (`AGE_REQUIRE_POST_QUANTUM=true`) to refuse
-them: startup fails with an error naming the setting when `age.recipients`
-holds any other recipient. The setting also applies to
-`kes_agent.store.age_recipients` of the KES agent.
+them: when `age.recipients` holds any other recipient, the API fails at
+startup and every wallet encryption fails, with an error naming the setting. The
+setting also applies to `kes_agent.store.age_recipients` of the KES agent.
 
 ### Wallet storage encryption
 
