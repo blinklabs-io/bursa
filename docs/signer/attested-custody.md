@@ -674,7 +674,9 @@ and `require_hybrid_tls: true` on the signer backend offer only X25519MLKEM768
 and refuse a peer without it. `bursa confidential-space import` takes
 the same `--require-hybrid-tls` flag. On the backend the setting needs an
 `https` address. A TLS-terminating proxy in the path breaks it, which is why it
-is off by default.
+is off by default. The `nitro` and `armory` backends take the same setting only
+with an `https` address, which the `unix://` socket of `bursa nitro proxy` and
+the armory's plain `http://` link are not; other backend types refuse it.
 
 The credential file must be a Google external-account configuration that uses
 `https://sts.googleapis.com/v1/token`, does not impersonate a service account,
