@@ -27,6 +27,8 @@ import (
 )
 
 // closedLoopbackAddr returns a loopback address with nothing listening.
+// Callers must not run in parallel: a parallel test's listener can be given
+// the freed port, and a dial there then connects instead of being refused.
 func closedLoopbackAddr(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -41,7 +43,6 @@ func closedLoopbackAddr(t *testing.T) string {
 // A refused first dial through the real constructor is retried until ctx ends
 // rather than returned at once.
 func TestNewPostgresWatermark_RefusedRetriesUntilContextEnds(t *testing.T) {
-	t.Parallel()
 	addr := closedLoopbackAddr(t)
 	dsn := "postgres://u:s3cretpw@" + addr + "/db?sslmode=disable"
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
@@ -185,7 +186,6 @@ func TestNewPostgresWatermark_AuthErrorFailsFast(t *testing.T) {
 // A refused dial as the platform reports it is transient. Windows reports
 // Winsock error codes, which the Unix errno values do not match.
 func TestIsTransientDialError_RealRefusedDial(t *testing.T) {
-	t.Parallel()
 	addr := closedLoopbackAddr(t)
 	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
 	if err == nil {
