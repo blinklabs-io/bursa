@@ -102,6 +102,7 @@ type confidentialSpaceImportOptions struct {
 	authorityFile                          string
 	signingKeyFile, vkeyFile               []string
 	profiles                               []string
+	requireHybridTLS                       bool
 }
 
 func confidentialSpaceImportCommand() *cobra.Command {
@@ -152,6 +153,7 @@ one; 0 for a pool that has never issued. Stop the old signer issuing first.`,
 	f.StringArrayVar(&o.signingKeyFile, "signing-key-file", nil, "StakePoolSigningKey_ed25519 file of the pool cold key, or NAME=FILE for the key of profile NAME (repeatable, one for every --profile)")
 	f.StringArrayVar(&o.vkeyFile, "vkey-file", nil, "StakePoolVerificationKey_ed25519 file of the registered pool cold key, or NAME=FILE for the key of profile NAME")
 	f.StringVar(&o.authorityFile, "authority-key-file", "", "ArmoryHostSigningKey_mldsa65 file or hex Ed25519 signing key of the provisioning authority")
+	f.BoolVar(&o.requireHybridTLS, "require-hybrid-tls", false, "offer only X25519MLKEM768 and refuse a workload without it; a TLS-terminating proxy in the path breaks it")
 	f.StringArrayVar(&o.profiles, "profile", nil, "profile to serve and its next issue number, NAME=NEXT, repeatable")
 	for _, name := range []string{
 		"address", "tls-ca-file", "tls-client-cert-file", "tls-client-key-file",
@@ -187,6 +189,7 @@ func runConfidentialSpaceImportCommand(
 	}
 	client, err := confidentialspace.NewImportClient(
 		o.address, o.caFile, o.certFile, o.keyFile, authorityPub,
+		o.requireHybridTLS,
 	)
 	if err != nil {
 		return err

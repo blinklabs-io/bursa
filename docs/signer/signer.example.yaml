@@ -28,6 +28,9 @@ signer:
   # --- TLS (server-side). Both files required together. ---
   tls_cert_file: "/etc/bursa/signer/tls/server.crt"  # env: SIGNER_TLS_CERT_FILE
   tls_key_file: "/etc/bursa/signer/tls/server.key"   # env: SIGNER_TLS_KEY_FILE
+  # require_hybrid_tls: false   # env: SIGNER_REQUIRE_HYBRID_TLS
+  #   true -> offer only X25519MLKEM768 and refuse a client without it. Needs
+  #           the TLS files above; a TLS-terminating proxy in front breaks it.
 
   # --- mTLS client-certificate auth ---
   # When client_ca_cert is set, TLS client certificates are verified against
@@ -138,6 +141,7 @@ signer:
     #   tls_ca_file: "/etc/bursa/confidential-space-ca.pem"
     #   tls_client_cert_file: "/etc/bursa/confidential-space-client.pem"
     #   tls_client_key_file: "/etc/bursa/confidential-space-client-key.pem"
+    #   require_hybrid_tls: false             # offer only X25519MLKEM768 to the workload
     # - name: "armory"
     #   type: "armory"
     #   address: "http://10.0.0.1"

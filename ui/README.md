@@ -185,6 +185,7 @@ on.
 | `BURSA_REMOTE_SUBMIT_URL` | unset | Public HTTPS origin clients use for the remote submission listener. |
 | `BURSA_REMOTE_SUBMIT_TLS_CERT` | unset | TLS certificate chain for the remote submission listener. |
 | `BURSA_REMOTE_SUBMIT_TLS_KEY` | unset | Private key for the remote submission listener certificate. |
+| `BURSA_REMOTE_SUBMIT_REQUIRE_HYBRID_TLS` | `false` | Offers only the hybrid X25519MLKEM768 key exchange on the remote submission listener and refuses a client without it. Needs the other remote submission variables. |
 
 The desktop binary serves on `127.0.0.1:8090`. Wallet API routes require the
 process-local session capability carried in the launch URL. Loopback, Host, and
@@ -210,7 +211,11 @@ capability URL to enter in the other wallet.
 
 The listener requires TLS 1.3, so a wallet or proxy limited to TLS 1.2 cannot
 connect. Go prefers a mutually supported hybrid key exchange group and uses
-a classical group when no hybrid group is shared.
+a classical group when no hybrid group is shared. Set
+`BURSA_REMOTE_SUBMIT_REQUIRE_HYBRID_TLS=true` to offer only the hybrid
+X25519MLKEM768 group, so a client without it is refused. It is off by default
+and a proxy that terminates TLS in front of the listener breaks it. Set on its
+own it is refused as an incomplete remote submission configuration.
 
 The listener accepts only `application/cbor` over TLS. Bursa validates that the
 transaction is complete, bounds request size and admission rate, rejects

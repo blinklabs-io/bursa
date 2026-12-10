@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/blinklabs-io/bursa"
@@ -200,6 +201,34 @@ func newHTTPEnclave(
 			u.Scheme,
 		)
 	}
+}
+
+// RequireHybridTLS makes the enclave connection offer only the X25519MLKEM768
+// key exchange, so a peer without it is refused instead of negotiating a
+// classical exchange. It needs an https address and keeps the pinned CA and
+// client certificate of an authenticated enclave. A TLS-terminating proxy in
+// the path breaks it.
+func (e *HTTPEnclave) RequireHybridTLS() error {
+	if !strings.HasPrefix(e.base, "https://") {
+		return errors.New("require_hybrid_tls needs an https enclave address")
+	}
+	transport, ok := e.client.Transport.(*http.Transport)
+	if !ok {
+		def, isDefault := http.DefaultTransport.(*http.Transport)
+		if !isDefault {
+			return errors.New("enclave transport cannot be configured")
+		}
+		transport = def
+	}
+	transport = transport.Clone()
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13}
+	}
+	transport.TLSClientConfig.CurvePreferences = []tls.CurveID{
+		tls.X25519MLKEM768,
+	}
+	e.client.Transport = transport
+	return nil
 }
 
 func (e *HTTPEnclave) post(

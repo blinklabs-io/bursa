@@ -100,6 +100,8 @@ func run() error {
 			PublicURL:   os.Getenv("BURSA_REMOTE_SUBMIT_URL"),
 			TLSCertFile: os.Getenv("BURSA_REMOTE_SUBMIT_TLS_CERT"),
 			TLSKeyFile:  os.Getenv("BURSA_REMOTE_SUBMIT_TLS_KEY"),
+			// Opt-in: the default still accepts a classical TLS 1.3 client.
+			RequireHybridTLS: envBool("BURSA_REMOTE_SUBMIT_REQUIRE_HYBRID_TLS", false),
 		},
 		LogFilePath: logFilePath,
 	})

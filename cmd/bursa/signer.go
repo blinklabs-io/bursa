@@ -178,8 +178,25 @@ func newSignerHTTPServer(addr string, handler http.Handler) *http.Server {
 // TLS 1.3 is a precondition for Go's X25519MLKEM768 hybrid key exchange, which
 // CurvePreferences left unset enables by default. It does not guarantee it: a
 // TLS 1.3 client without ML-KEM support still negotiates a classical exchange.
-func newSignerTLSConfig() *tls.Config {
-	return &tls.Config{MinVersion: tls.VersionTLS13}
+// signer.require_hybrid_tls offers only the hybrid group, which refuses such a
+// client.
+func newSignerTLSConfig(cfg config.SignerConfig) *tls.Config {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	if cfg.RequireHybridTLS {
+		tlsCfg.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	}
+	return tlsCfg
+}
+
+// validateSignerHybridTLS refuses require_hybrid_tls on a plaintext listener,
+// where the setting would have nothing to enforce.
+func validateSignerHybridTLS(cfg config.SignerConfig) error {
+	if cfg.RequireHybridTLS && cfg.TLSCertFile == "" && cfg.TLSKeyFile == "" {
+		return errors.New(
+			"signer.require_hybrid_tls requires signer.tls_cert_file and signer.tls_key_file",
+		)
+	}
+	return nil
 }
 
 func newSignerMux(signerHandler, healthHandler http.Handler) *http.ServeMux {
@@ -498,6 +515,10 @@ key.`,
 				)
 				os.Exit(1)
 			}
+			if err := validateSignerHybridTLS(cfg.Signer); err != nil {
+				logger.Error(err.Error())
+				os.Exit(1)
+			}
 			// mTLS verifies client certs during the TLS handshake, so it needs
 			// server TLS enabled.
 			if hasMTLS && !tlsConfigured {
@@ -519,7 +540,7 @@ key.`,
 			}
 			httpServer := newSignerHTTPServer(addr, mux)
 			if tlsConfigured {
-				tlsCfg := newSignerTLSConfig()
+				tlsCfg := newSignerTLSConfig(cfg.Signer)
 				if hasMTLS {
 					pool, err := api.LoadClientCAPool(cfg.Signer.ClientCACert)
 					if err != nil {

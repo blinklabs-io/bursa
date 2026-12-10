@@ -36,6 +36,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
@@ -172,10 +173,21 @@ func startTestRPCServer(
 	files rpcTestTLSFiles,
 ) *bufconn.Listener {
 	t.Helper()
+	return startTestRPCServerWith(t, service, files, false)
+}
+
+func startTestRPCServerWith(
+	t *testing.T,
+	service *Service,
+	files rpcTestTLSFiles,
+	requireHybrid bool,
+) *bufconn.Listener {
+	t.Helper()
 	options, err := RPCServerOptions(RPCServerTLSConfig{
-		CertificateFile: files.serverCert,
-		KeyFile:         files.serverKey,
-		ClientCAFile:    files.ca,
+		CertificateFile:  files.serverCert,
+		KeyFile:          files.serverKey,
+		ClientCAFile:     files.ca,
+		RequireHybridTLS: requireHybrid,
 	})
 	require.NoError(t, err)
 	listener := bufconn.Listen(1 << 20)
@@ -248,6 +260,146 @@ func testRPCClient(
 		startTestRPCServer(t, service, files),
 		files,
 	)
+}
+
+// inventoryCurve calls Inventory over conn and returns the key exchange group
+// of the connection. An unloaded service answers ErrNotLoaded, which still
+// proves the TLS handshake and the RPC reached the handler.
+func inventoryCurve(
+	t *testing.T,
+	options []grpc.DialOption,
+	listener *bufconn.Listener,
+) (tls.CurveID, error) {
+	t.Helper()
+	options = append(options, testRPCDialer(listener))
+	conn, err := grpc.NewClient("passthrough:///hybrid", options...)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var (
+		p        peer.Peer
+		response backend.AttestedInventory
+	)
+	err = conn.Invoke(
+		ctx,
+		"/"+rpcServiceName+"/Inventory",
+		&InventoryRequest{
+			Version: Protocol,
+			Nonce:   bytes.Repeat([]byte{1}, requestNonceSize),
+		},
+		&response,
+		grpc.Peer(&p),
+	)
+	if err != nil && status.Code(err) != codes.Unknown {
+		return 0, err
+	}
+	require.ErrorContains(t, err, ErrNotLoaded.Error())
+	info, ok := p.AuthInfo.(credentials.TLSInfo)
+	require.True(t, ok, "connection is not TLS")
+	return info.State.CurveID, nil
+}
+
+// classicalRPCDialOptions are valid in every respect for the test server
+// (trusted CA, authorized client certificate) except that they offer only
+// the classical X25519 group.
+func classicalRPCDialOptions(
+	t *testing.T,
+	files rpcTestTLSFiles,
+) []grpc.DialOption {
+	t.Helper()
+	cert, err := tls.LoadX509KeyPair(files.clientCert, files.clientKey)
+	require.NoError(t, err)
+	roots, err := loadRPCCertPool(files.ca)
+	require.NoError(t, err)
+	return []grpc.DialOption{
+		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+			MinVersion:       tls.VersionTLS13,
+			Certificates:     []tls.Certificate{cert},
+			RootCAs:          roots,
+			ServerName:       testRPCServerName,
+			CurvePreferences: []tls.CurveID{tls.X25519},
+		})),
+		grpc.WithDefaultCallOptions(grpc.ForceCodec(nitroCodec)),
+	}
+}
+
+func hybridRPCDialOptions(
+	t *testing.T,
+	files rpcTestTLSFiles,
+	requireHybrid bool,
+) []grpc.DialOption {
+	t.Helper()
+	options, err := RPCDialOptions(RPCClientTLSConfig{
+		CertificateFile:  files.clientCert,
+		KeyFile:          files.clientKey,
+		RootCAFile:       files.ca,
+		ServerName:       testRPCServerName,
+		RequireHybridTLS: requireHybrid,
+	})
+	require.NoError(t, err)
+	return options
+}
+
+func TestRPCServerRequireHybridTLS(t *testing.T) {
+	t.Parallel()
+	files := newRPCTestTLSFiles(t)
+
+	t.Run("default accepts classical client", func(t *testing.T) {
+		t.Parallel()
+		service, _, _ := newTestService(t, testEvidence(t, 8))
+		listener := startTestRPCServerWith(t, service, files, false)
+		curve, err := inventoryCurve(t, classicalRPCDialOptions(t, files), listener)
+		require.NoError(t, err)
+		require.Equal(t, tls.X25519, curve)
+	})
+	t.Run("required accepts hybrid client", func(t *testing.T) {
+		t.Parallel()
+		service, _, _ := newTestService(t, testEvidence(t, 8))
+		listener := startTestRPCServerWith(t, service, files, true)
+		curve, err := inventoryCurve(t, hybridRPCDialOptions(t, files, true), listener)
+		require.NoError(t, err)
+		require.Equal(t, tls.X25519MLKEM768, curve)
+	})
+	t.Run("required refuses classical client", func(t *testing.T) {
+		t.Parallel()
+		service, _, _ := newTestService(t, testEvidence(t, 8))
+		listener := startTestRPCServerWith(t, service, files, true)
+		_, err := inventoryCurve(t, classicalRPCDialOptions(t, files), listener)
+		require.Error(t, err)
+		require.Equal(t, codes.Unavailable, status.Code(err))
+		require.ErrorContains(t, err, "handshake failure")
+	})
+}
+
+func TestRPCClientRequireHybridTLSRefusesClassicalServer(t *testing.T) {
+	t.Parallel()
+	files := newRPCTestTLSFiles(t)
+	cert, err := tls.LoadX509KeyPair(files.serverCert, files.serverKey)
+	require.NoError(t, err)
+	clientCAs, err := loadRPCCertPool(files.ca)
+	require.NoError(t, err)
+	listener := bufconn.Listen(1 << 20)
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		Certificates:     []tls.Certificate{cert},
+		ClientCAs:        clientCAs,
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		CurvePreferences: []tls.CurveID{tls.X25519},
+	})))
+	service, _, _ := newTestService(t, testEvidence(t, 8))
+	RegisterRPCServer(server, service)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+
+	curve, err := inventoryCurve(t, hybridRPCDialOptions(t, files, false), listener)
+	require.NoError(t, err)
+	require.Equal(t, tls.X25519, curve)
+
+	_, err = inventoryCurve(t, hybridRPCDialOptions(t, files, true), listener)
+	require.Error(t, err)
+	require.Equal(t, codes.Unavailable, status.Code(err))
+	require.ErrorContains(t, err, "handshake failure")
 }
 
 func TestRPCRejectsGroupReadablePrivateKey(t *testing.T) {

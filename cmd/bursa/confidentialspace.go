@@ -53,6 +53,7 @@ func confidentialSpaceCommand() *cobra.Command {
 		importMode     bool
 		importAuthFile string
 	)
+	var requireHybridTLS bool
 	cmd := &cobra.Command{
 		Use:   "confidential-space-workload",
 		Short: "Run pool cold-key custody inside GCP Confidential Space",
@@ -96,6 +97,7 @@ func confidentialSpaceCommand() *cobra.Command {
 				tlsKeyFile,
 				clientCAFile,
 				wifCredentials,
+				requireHybridTLS,
 			)
 			if err != nil {
 				return err
@@ -267,6 +269,8 @@ func confidentialSpaceCommand() *cobra.Command {
 		StringVar(&tlsKeyFile, "tls-key-file", "", "PEM private key for the workload HTTPS certificate")
 	cmd.Flags().
 		StringVar(&clientCAFile, "client-ca-file", "", "PEM CA trusted to authenticate the signer client")
+	cmd.Flags().
+		BoolVar(&requireHybridTLS, "require-hybrid-tls", false, "offer only X25519MLKEM768 and refuse a signer without it; a TLS-terminating proxy in the path breaks it")
 	_ = cmd.MarkFlagRequired("audience")
 	_ = cmd.MarkFlagRequired("kms-key")
 	_ = cmd.MarkFlagRequired("wif-credentials")
@@ -346,9 +350,12 @@ func validateConfidentialSpaceTLS(secret, certFile, keyFile string) error {
 func confidentialSpaceTLSConfigFromSource(
 	ctx context.Context,
 	secret, certFile, keyFile, clientCAFile, wifCredentials string,
+	requireHybrid bool,
 ) (*tls.Config, error) {
 	if secret == "" {
-		return confidentialSpaceTLSConfig(certFile, keyFile, clientCAFile)
+		return confidentialSpaceTLSConfig(
+			certFile, keyFile, clientCAFile, requireHybrid,
+		)
 	}
 	certificate, err := confidentialspace.LoadTLSCertificate(
 		ctx,
@@ -358,7 +365,7 @@ func confidentialSpaceTLSConfigFromSource(
 	if err != nil {
 		return nil, fmt.Errorf("load workload TLS secret: %w", err)
 	}
-	return confidentialSpaceTLSConfigFor(certificate, clientCAFile)
+	return confidentialSpaceTLSConfigFor(certificate, clientCAFile, requireHybrid)
 }
 
 // validateConfidentialSpaceImport checks the import-mode flags. Import mode
@@ -453,6 +460,7 @@ func serveConfidentialSpaceOn(
 
 func confidentialSpaceTLSConfig(
 	certFile, keyFile, clientCAFile string,
+	requireHybrid bool,
 ) (*tls.Config, error) {
 	certPEM, err := os.ReadFile(certFile)
 	if err != nil {
@@ -467,20 +475,29 @@ func confidentialSpaceTLSConfig(
 	if err != nil {
 		return nil, fmt.Errorf("load workload TLS certificate: %w", err)
 	}
-	return confidentialSpaceTLSConfigFor(certificate, clientCAFile)
+	return confidentialSpaceTLSConfigFor(certificate, clientCAFile, requireHybrid)
 }
 
+// confidentialSpaceTLSConfigFor requires TLS 1.3 and a verified client
+// certificate. requireHybrid offers only X25519MLKEM768, so a signer without
+// it is refused instead of negotiating a classical exchange.
 func confidentialSpaceTLSConfigFor(
-	certificate tls.Certificate, clientCAFile string,
+	certificate tls.Certificate,
+	clientCAFile string,
+	requireHybrid bool,
 ) (*tls.Config, error) {
 	clientCAs, err := signerapi.LoadClientCAPool(clientCAFile)
 	if err != nil {
 		return nil, fmt.Errorf("load workload client CA: %w", err)
 	}
-	return &tls.Config{
+	tlsConfig := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{certificate},
 		ClientCAs:    clientCAs,
 		ClientAuth:   tls.RequireAndVerifyClientCert,
-	}, nil
+	}
+	if requireHybrid {
+		tlsConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	}
+	return tlsConfig, nil
 }

@@ -68,6 +68,9 @@ type RPCServerTLSConfig struct {
 	CertificateFile string
 	KeyFile         string
 	ClientCAFile    string
+	// RequireHybridTLS offers only X25519MLKEM768, so a client without it is
+	// refused instead of negotiating a classical exchange.
+	RequireHybridTLS bool
 }
 
 // RPCClientTLSConfig identifies the proxy client certificate and the CA and
@@ -77,6 +80,9 @@ type RPCClientTLSConfig struct {
 	KeyFile         string
 	RootCAFile      string
 	ServerName      string
+	// RequireHybridTLS offers only X25519MLKEM768, so a server without it is
+	// refused instead of negotiating a classical exchange.
+	RequireHybridTLS bool
 }
 
 func loadRPCKeyPair(certFile, keyFile string) (tls.Certificate, error) {
@@ -133,12 +139,16 @@ func RPCServerOptions(config RPCServerTLSConfig) ([]grpc.ServerOption, error) {
 	if err != nil {
 		return nil, err
 	}
-	transport := credentials.NewTLS(&tls.Config{
+	tlsConfig := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{cert},
 		ClientCAs:    clientCAs,
 		ClientAuth:   tls.RequireAndVerifyClientCert,
-	})
+	}
+	if config.RequireHybridTLS {
+		tlsConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	}
+	transport := credentials.NewTLS(tlsConfig)
 	return []grpc.ServerOption{
 		grpc.Creds(transport),
 		grpc.ForceServerCodec(nitroCodec),
@@ -160,12 +170,16 @@ func RPCDialOptions(config RPCClientTLSConfig) ([]grpc.DialOption, error) {
 	if err != nil {
 		return nil, err
 	}
-	transport := credentials.NewTLS(&tls.Config{
+	tlsConfig := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{cert},
 		RootCAs:      roots,
 		ServerName:   config.ServerName,
-	})
+	}
+	if config.RequireHybridTLS {
+		tlsConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	}
+	transport := credentials.NewTLS(tlsConfig)
 	return []grpc.DialOption{
 		grpc.WithTransportCredentials(transport),
 		grpc.WithDefaultCallOptions(grpc.ForceCodec(nitroCodec)),

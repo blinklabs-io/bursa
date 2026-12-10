@@ -48,6 +48,7 @@ func nitroCommand() *cobra.Command {
 func nitroEnclaveCommand() *cobra.Command {
 	var signerPort, kmsProxyPort uint32
 	var serverCertFile, serverKeyFile, clientCAFile, provisionAuthorityFile, signerAuthorityFile string
+	var requireHybridTLS bool
 	var profiles []string
 	command := &cobra.Command{
 		Use:   "enclave",
@@ -78,9 +79,10 @@ func nitroEnclaveCommand() *cobra.Command {
 			}
 			serverOptions, err := nitro.RPCServerOptions(
 				nitro.RPCServerTLSConfig{
-					CertificateFile: serverCertFile,
-					KeyFile:         serverKeyFile,
-					ClientCAFile:    clientCAFile,
+					CertificateFile:  serverCertFile,
+					KeyFile:          serverKeyFile,
+					ClientCAFile:     clientCAFile,
+					RequireHybridTLS: requireHybridTLS,
 				},
 			)
 			if err != nil {
@@ -145,6 +147,8 @@ func nitroEnclaveCommand() *cobra.Command {
 		StringVar(&signerAuthorityFile, "signer-authority-file", "", "hex Ed25519 or ML-DSA-65 public key authorized to submit signing requests")
 	command.Flags().
 		StringArrayVar(&profiles, "profile", nil, "serve this profile, repeatable, at most 8, names of 1 to 32 letters, digits and ._@-; each profile has its own counter state under the one key, requests without a profile are refused, and a sealed state holding the unprofiled scope or another profile is refused (without --profile, the enclave serves only unprofiled requests)")
+	command.Flags().
+		BoolVar(&requireHybridTLS, "require-hybrid-tls", false, "offer only X25519MLKEM768 on the RPC listener and refuse a client without it; a TLS-terminating proxy in the path breaks it")
 	_ = command.MarkFlagRequired("provision-authority-file")
 	_ = command.MarkFlagRequired("signer-authority-file")
 	return command
@@ -158,7 +162,7 @@ func nitroProxyCommand() *cobra.Command {
 		clientKeyFile, enclaveServerName     string
 		provisionAuthorizationFile           string
 		enclaveCID, signerPort, kmsProxyPort uint32
-		provision                            bool
+		provision, requireHybridTLS          bool
 	)
 	command := &cobra.Command{
 		Use:   "proxy",
@@ -198,10 +202,11 @@ func nitroProxyCommand() *cobra.Command {
 				provisionAuthorization = authorization
 			}
 			dialOptions, err := nitro.RPCDialOptions(nitro.RPCClientTLSConfig{
-				CertificateFile: clientCertFile,
-				KeyFile:         clientKeyFile,
-				RootCAFile:      enclaveCAFile,
-				ServerName:      enclaveServerName,
+				CertificateFile:  clientCertFile,
+				KeyFile:          clientKeyFile,
+				RootCAFile:       enclaveCAFile,
+				ServerName:       enclaveServerName,
+				RequireHybridTLS: requireHybridTLS,
 			})
 			if err != nil {
 				return fmt.Errorf(
@@ -368,6 +373,8 @@ func nitroProxyCommand() *cobra.Command {
 		StringVar(&enclaveServerName, "enclave-server-name", "", "DNS name in the enclave RPC server certificate")
 	command.Flags().
 		BoolVar(&provision, "provision", false, "generate a new key in an existing empty secret")
+	command.Flags().
+		BoolVar(&requireHybridTLS, "require-hybrid-tls", false, "offer only X25519MLKEM768 to the enclave RPC server and refuse one without it; a TLS-terminating proxy in the path breaks it")
 	_ = command.MarkFlagRequired("enclave-cid")
 	return command
 }

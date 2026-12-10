@@ -274,10 +274,13 @@ type ImportClient struct {
 
 // NewImportClient creates a client for the workload at address, which must be
 // https. It refuses a client certificate whose key is the provisioning
-// authority's: the two identities must differ.
+// authority's: the two identities must differ. requireHybrid offers only
+// X25519MLKEM768, so a workload without it is refused instead of negotiating a
+// classical exchange; a TLS-terminating proxy in the path breaks it.
 func NewImportClient(
 	address, caFile, certFile, keyFile string,
 	authority []byte,
+	requireHybrid bool,
 ) (*ImportClient, error) {
 	rootPEM, err := os.ReadFile(caFile)
 	if err != nil {
@@ -300,11 +303,15 @@ func NewImportClient(
 	if err != nil {
 		return nil, fmt.Errorf("load TLS client certificate: %w", err)
 	}
-	return newImportClient(address, authority, &tls.Config{
+	tlsConfig := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		RootCAs:      roots,
 		Certificates: []tls.Certificate{certificate},
-	})
+	}
+	if requireHybrid {
+		tlsConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	}
+	return newImportClient(address, authority, tlsConfig)
 }
 
 func newImportClient(

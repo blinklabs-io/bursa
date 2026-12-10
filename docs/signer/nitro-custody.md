@@ -175,7 +175,11 @@ does not need permission to decrypt a data key without recipient attestation.
 
 The host/enclave gRPC protocol is `bursa-nitro-custody/1`. Every RPC requires
 TLS 1.3 and a proxy client certificate from the enclave's dedicated client CA;
-there is no plaintext or anonymous mode. Both RPC private-key files must deny
+there is no plaintext or anonymous mode. By default a peer without the hybrid
+key exchange still negotiates a classical one. `bursa nitro enclave
+--require-hybrid-tls` and `bursa nitro proxy --require-hybrid-tls` offer only
+X25519MLKEM768 on their side and refuse a peer without it; set it on both. A
+TLS-terminating proxy between them breaks it. Both RPC private-key files must deny
 group and other access. JSON-encoded gRPC messages reject unknown fields and
 trailing values. The signer-facing protocol remains
 `bursa-attested-signer/1`, so the existing `KeyRef` path retains caller ACL,

@@ -35,7 +35,7 @@ func TestConfidentialSpaceTLSConfigRequiresVerifiedClients(t *testing.T) {
 	t.Parallel()
 	certFile, keyFile := writeConfidentialSpaceTLSFixture(t)
 
-	config, err := confidentialSpaceTLSConfig(certFile, keyFile, certFile)
+	config, err := confidentialSpaceTLSConfig(certFile, keyFile, certFile, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestConfidentialSpaceTLSConfigForCertificateRequiresVerifiedClients(
 	if err != nil {
 		t.Fatal(err)
 	}
-	config, err := confidentialSpaceTLSConfigFor(certificate, certFile)
+	config, err := confidentialSpaceTLSConfigFor(certificate, certFile, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestConfidentialSpaceTLSConfigForCertificateRequiresVerifiedClients(
 		t.Fatalf("TLS config does not require TLS 1.3 mTLS: %+v", config)
 	}
 	if _, err := confidentialSpaceTLSConfigFor(
-		certificate, "/nonexistent/ca.pem",
+		certificate, "/nonexistent/ca.pem", false,
 	); err == nil {
 		t.Fatal("a missing client CA was accepted")
 	}

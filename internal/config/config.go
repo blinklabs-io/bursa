@@ -96,6 +96,11 @@ type KESAgentConfig struct {
 	// AttestedPlaintext serves the attested protocol on plain TCP. The TLS
 	// certificate, key and client CA files must then be unset.
 	AttestedPlaintext bool `yaml:"attested_plaintext"      envconfig:"KESAGENT_ATTESTED_PLAINTEXT"`
+	// AttestedRequireHybridTLS makes the TLS listener offer only the
+	// X25519MLKEM768 key exchange, so a client without it is refused instead of
+	// negotiating a classical exchange. A TLS-terminating proxy in front of the
+	// listener breaks it. It needs TLS and is refused with attested_plaintext.
+	AttestedRequireHybridTLS bool `yaml:"attested_require_hybrid_tls" envconfig:"KESAGENT_ATTESTED_REQUIRE_HYBRID_TLS"`
 	// StagedKeyAttestationKeyFile optionally holds an ML-DSA-65 identity key
 	// seed (64 hex characters) that signs staged-key attestations in sign mode
 	// instead of the TLS certificate key. A signer grant pins its SPKI.
@@ -201,6 +206,10 @@ type SignerConfig struct {
 	// is set, a client cert is optional (tls.VerifyClientCertIfGiven) and other
 	// auth modes remain available on connections without one.
 	RequireClientCert bool `yaml:"require_client_cert"         envconfig:"SIGNER_REQUIRE_CLIENT_CERT"`
+	// RequireHybridTLS makes the TLS listener offer only the X25519MLKEM768
+	// key exchange, so a client without it is refused instead of negotiating a
+	// classical exchange. It needs tls_cert_file and tls_key_file.
+	RequireHybridTLS bool `yaml:"require_hybrid_tls"          envconfig:"SIGNER_REQUIRE_HYBRID_TLS"`
 	// RequestSignSkewSeconds is the ± timestamp window (seconds) accepted for
 	// authorized-keys request signatures. Zero uses the 60s default.
 	RequestSignSkewSeconds int `yaml:"request_sign_skew_seconds"   envconfig:"SIGNER_REQUEST_SIGN_SKEW_SECONDS"`
@@ -309,6 +318,7 @@ type SignerBackendConfig struct {
 	TLSCAFile         string                   `yaml:"tls_ca_file"`          // confidential-space: PEM CA for the workload HTTPS certificate
 	TLSClientCertFile string                   `yaml:"tls_client_cert_file"` // confidential-space: PEM client certificate presented to the workload
 	TLSClientKeyFile  string                   `yaml:"tls_client_key_file"`  // confidential-space: PEM private key for tls_client_cert_file
+	RequireHybridTLS  bool                     `yaml:"require_hybrid_tls"`   // nitro, confidential-space, armory: offer only X25519MLKEM768 to the enclave, which needs an https address; a TLS-terminating proxy in the path breaks it
 	Profile           string                   `yaml:"profile"`              // confidential-space: optional workload profile; armory: required device profile; sops: optional profile binding the backend to one network; nitro: optional, one of the profiles the enclave serves
 	IdentityPublicKey string                   `yaml:"identity_public_key"`  // armory: device identity public key (hex), pinned
 	HostKeyFile       string                   `yaml:"host_key_file"`        // armory/nitro: host signing key file authenticating signing requests
@@ -346,6 +356,10 @@ type ApiConfig struct {
 	ListenPort    uint   `yaml:"port"               envconfig:"API_LISTEN_PORT"`
 	TLSCertFile   string `yaml:"tls_cert_file"      envconfig:"API_TLS_CERT_FILE"`
 	TLSKeyFile    string `yaml:"tls_key_file"       envconfig:"API_TLS_KEY_FILE"`
+	// RequireHybridTLS makes the TLS listener offer only the X25519MLKEM768
+	// key exchange, so a client without it is refused instead of negotiating a
+	// classical exchange. It needs tls_cert_file and tls_key_file.
+	RequireHybridTLS bool `yaml:"require_hybrid_tls" envconfig:"API_REQUIRE_HYBRID_TLS"`
 	// JWTSecret enables HS256 bearer authentication for sensitive legacy API
 	// routes. Keep it in an environment variable or an external secret store;
 	// do not commit it to a config file.
