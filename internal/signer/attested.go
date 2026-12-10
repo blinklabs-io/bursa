@@ -245,6 +245,17 @@ func loadAttestedEnclave(
 	enclave backend.Enclave,
 	verifier backend.AttestationVerifier,
 ) (backend.Backend, error) {
+	if c.RequireHybridTLS {
+		httpEnclave, ok := enclave.(*backend.HTTPEnclave)
+		if !ok {
+			return nil, errors.New(
+				"require_hybrid_tls needs an HTTP enclave",
+			)
+		}
+		if err := httpEnclave.RequireHybridTLS(); err != nil {
+			return nil, fmt.Errorf("%s backend: %w", c.Type, err)
+		}
+	}
 	mode, err := backend.ParseAttestedProtocolMode(c.Protocol)
 	if err != nil {
 		return nil, err

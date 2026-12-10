@@ -962,6 +962,11 @@ func apiTLSConfigured(cfg *config.Config) (bool, error) {
 			"api.tls_cert_file and api.tls_key_file must both be configured",
 		)
 	}
+	if cfg.Api.RequireHybridTLS && !hasCert {
+		return false, errors.New(
+			"api.require_hybrid_tls needs api.tls_cert_file and api.tls_key_file",
+		)
+	}
 	return hasCert, nil
 }
 
@@ -1269,6 +1274,9 @@ func Start(
 	// exchange.
 	apiServer.TLSConfig = &tls.Config{
 		MinVersion: tls.VersionTLS13,
+	}
+	if cfg.Api.RequireHybridTLS {
+		apiServer.TLSConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
 	}
 	if apiListener == nil {
 		apiServer.Addr = fmt.Sprintf(

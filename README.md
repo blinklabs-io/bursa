@@ -126,7 +126,12 @@ remains available only for loopback development when no TLS files are set.
 
 The API's HTTPS listener requires TLS 1.3; a client or proxy limited to TLS 1.2
 fails the handshake. Go prefers a mutually supported hybrid key exchange group
-and uses a classical group when no hybrid group is shared.
+and uses a classical group when no hybrid group is shared. Set
+`API_REQUIRE_HYBRID_TLS=true` / `api.require_hybrid_tls: true` to offer only the
+hybrid X25519MLKEM768 group, so a client without it is refused instead of
+negotiating a classical exchange. It needs the TLS files and breaks behind a
+proxy that terminates TLS with its own key exchange settings. The default is
+off.
 
 ```yaml
 api:

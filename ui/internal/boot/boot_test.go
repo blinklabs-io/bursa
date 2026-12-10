@@ -238,7 +238,7 @@ func TestRemoteSubmissionTLSRequiresTLS13(t *testing.T) {
 		Handler:           http.NotFoundHandler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	tlsListener := tls.NewListener(ln, remoteSubmissionTLSConfig(certificate))
+	tlsListener := tls.NewListener(ln, remoteSubmissionTLSConfig(certificate, false))
 	go func() { _ = srv.Serve(tlsListener) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
@@ -282,5 +282,54 @@ func TestRemoteSubmissionTLSRequiresTLS13(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestRemoteSubmissionRequireHybridTLSRefusesClassicalOnlyClient(t *testing.T) {
+	t.Parallel()
+
+	fixture := httptest.NewTLSServer(http.NotFoundHandler())
+	defer fixture.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(fixture.Certificate())
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{
+		Handler:           http.NotFoundHandler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	tlsListener := tls.NewListener(
+		ln,
+		remoteSubmissionTLSConfig(fixture.TLS.Certificates[0], true),
+	)
+	go func() { _ = srv.Serve(tlsListener) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	dial := func(curves []tls.CurveID) (tls.ConnectionState, error) {
+		conn, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{
+			RootCAs:          roots,
+			ServerName:       "example.com",
+			CurvePreferences: curves,
+		})
+		if err != nil {
+			return tls.ConnectionState{}, err
+		}
+		defer conn.Close()
+		return conn.ConnectionState(), nil
+	}
+
+	state, err := dial(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.CurveID != tls.X25519MLKEM768 {
+		t.Fatalf("hybrid client negotiated %s", state.CurveID)
+	}
+	_, err = dial([]tls.CurveID{tls.X25519})
+	if err == nil || !strings.Contains(err.Error(), "handshake failure") {
+		t.Fatalf("classical-only client: got %v, want handshake failure", err)
 	}
 }

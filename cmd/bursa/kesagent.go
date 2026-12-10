@@ -508,11 +508,17 @@ func attestedServiceConfig(
 // a client CA is configured. For TLS it also returns the SHA-256 SPKI
 // fingerprint of the served certificate, which a client may pin, and the
 // certificate's private key, which signs staged-key attestations; both are
-// empty for plain TCP.
+// empty for plain TCP. With attested_require_hybrid_tls the listener offers
+// only X25519MLKEM768, so a client without it is refused.
 func attestedListener(
 	kc config.KESAgentConfig,
 ) (net.Listener, string, crypto.Signer, error) {
 	if kc.AttestedPlaintext {
+		if kc.AttestedRequireHybridTLS {
+			return nil, "", nil, errors.New(
+				"kes_agent.attested_require_hybrid_tls cannot be combined with attested_plaintext",
+			)
+		}
 		if kc.AttestedTLSCertFile != "" || kc.AttestedTLSKeyFile != "" ||
 			kc.AttestedClientCAFile != "" {
 			return nil, "", nil, errors.New(
@@ -557,6 +563,9 @@ func attestedListener(
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS13,
+	}
+	if kc.AttestedRequireHybridTLS {
+		tlsCfg.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
 	}
 	if kc.AttestedClientCAFile != "" {
 		caPEM, err := os.ReadFile(kc.AttestedClientCAFile)
@@ -931,6 +940,11 @@ func kesAgentProfiles(
 ) ([]kesagent.ProfileConfig, error) {
 	if err := validateRemoteClientTransport(kc); err != nil {
 		return nil, err
+	}
+	if kc.AttestedRequireHybridTLS && kc.AttestedListenAddress == "" {
+		return nil, errors.New(
+			"kes_agent.attested_require_hybrid_tls requires kes_agent.attested_listen_address",
+		)
 	}
 	if len(kc.Profiles) == 0 {
 		p, err := kesAgentProfile(config.KESAgentProfileConfig{

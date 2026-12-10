@@ -531,6 +531,8 @@ bursa confidential-space import \
   (`cborHex` is `5820` and the 32-byte seed), as `cardano-cli` and
   `bursa key pool-cold` write it. The seed is the workload's Ed25519 seed. An
   extended key is refused: its first 32 bytes are a scalar, not the seed.
+- `--require-hybrid-tls` offers only X25519MLKEM768 and refuses a workload
+  without it; start the workload with the same flag. It is off by default.
 - `--vkey-file` is the pool's registered `StakePoolVerificationKey_ed25519`
   file. The client checks that the signing key derives it, and the workload
   checks it again before it wraps anything.
@@ -665,6 +667,17 @@ server certificate. Configure `tls_client_cert_file` and
 `tls_client_key_file` with a client identity issued by the CA passed to
 `--client-ca-file`. The workload has no plaintext or optional-client-certificate
 mode.
+
+By default a signer without the hybrid key exchange still negotiates a
+classical one. Both ends are Bursa, so `--require-hybrid-tls` on the workload
+and `require_hybrid_tls: true` on the signer backend offer only X25519MLKEM768
+and refuse a peer without it. `bursa confidential-space import` takes
+the same `--require-hybrid-tls` flag. On the backend the setting needs an
+`https` address. A TLS-terminating proxy in the path breaks it, which is why it
+is off by default. The `nitro` and `armory` backends take the same setting only
+with an `https` address, which the `unix://` socket of `bursa nitro proxy` and
+the armory's plain `http://` link are not. Backend types other than
+`confidential-space`, `nitro` and `armory` refuse it.
 
 The credential file must be a Google external-account configuration that uses
 `https://sts.googleapis.com/v1/token`, does not impersonate a service account,

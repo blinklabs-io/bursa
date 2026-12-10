@@ -849,6 +849,81 @@ func TestStartServesTLSForAuthenticatedNonLoopbackAPI(t *testing.T) {
 	}
 }
 
+func TestStartRequireHybridTLSRefusesClassicalOnlyClient(t *testing.T) {
+	t.Parallel()
+
+	certFile, keyFile, clientTLS := writeTestTLSCertificate(t)
+	apiListener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	metricsListener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer metricsListener.Close()
+
+	cfg := &config.Config{
+		Api: config.ApiConfig{
+			ListenAddress:    "0.0.0.0",
+			JWTSecret:        "01234567890123456789012345678901",
+			JWTAudience:      testAPIAudience,
+			TLSCertFile:      certFile,
+			TLSKeyFile:       keyFile,
+			RequireHybridTLS: true,
+		},
+	}
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- Start(context.Background(), cfg, apiListener, metricsListener)
+	}()
+	t.Cleanup(func() {
+		_ = apiListener.Close()
+		select {
+		case <-serveErr:
+		case <-time.After(time.Second):
+			t.Error("API server did not stop after its listener closed")
+		}
+	})
+
+	hybrid := clientTLS.Clone()
+	hybrid.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	conn, err := tls.Dial("tcp", apiListener.Addr().String(), hybrid)
+	require.NoError(t, err)
+	assert.Equal(t, tls.X25519MLKEM768, conn.ConnectionState().CurveID)
+	require.NoError(t, conn.Close())
+
+	classical := clientTLS.Clone()
+	classical.CurvePreferences = []tls.CurveID{tls.X25519}
+	conn, err = tls.Dial("tcp", apiListener.Addr().String(), classical)
+	if err == nil {
+		_ = conn.Close()
+	}
+	// A received alert is a "remote error"; a dial failure is also a
+	// *net.OpError, so the Op is what pins the refusal to the server.
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || opErr == nil {
+		t.Fatalf("err = %v, want a *net.OpError", err)
+	}
+	assert.Equal(t, "remote error", opErr.Op)
+	require.ErrorContains(t, err, "handshake failure")
+}
+
+func TestAPITLSConfiguredRequireHybridTLSNeedsCertificate(t *testing.T) {
+	t.Parallel()
+
+	_, err := apiTLSConfigured(&config.Config{
+		Api: config.ApiConfig{RequireHybridTLS: true},
+	})
+	require.ErrorContains(t, err, "require_hybrid_tls")
+
+	tlsConfigured, err := apiTLSConfigured(&config.Config{
+		Api: config.ApiConfig{
+			RequireHybridTLS: true,
+			TLSCertFile:      "cert.pem",
+			TLSKeyFile:       "key.pem",
+		},
+	})
+	require.NoError(t, err)
+	assert.True(t, tlsConfigured)
+}
+
 func TestProtectedAPIHandlerRequiresBearerToken(t *testing.T) {
 	const secret = "01234567890123456789012345678901"
 	auth := mustAPIHS256(t, []byte(secret))

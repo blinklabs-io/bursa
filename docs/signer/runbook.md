@@ -195,6 +195,12 @@ Go prefers a mutually supported hybrid key exchange group and uses a classical
 group when no hybrid group is shared. When a proxy terminates TLS, its own
 settings decide the version and key exchange clients get.
 
+Set `signer.require_hybrid_tls: true` (env `SIGNER_REQUIRE_HYBRID_TLS`) to offer
+only the hybrid X25519MLKEM768 group, so a client without it is refused instead
+of negotiating a classical exchange. It requires `tls_cert_file` and
+`tls_key_file`, and boot fails without them. A proxy that terminates TLS in
+front of the signer breaks it. The default is off.
+
 For mutual TLS, set `signer.client_ca_cert` and optionally
 `signer.require_client_cert` as described under
 [Authentication](#3-authentication). Client certificates are verified during

@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,6 +149,84 @@ func TestAttestedListenerTLSWithoutClientCAAcceptsNoCert(t *testing.T) {
 	defer ln.Close()
 	if err, peers := acceptHandshake(t, ln); err != nil || peers != 0 {
 		t.Fatalf("handshake without client cert: err=%v peers=%d", err, peers)
+	}
+}
+
+// dialAttestedListener handshakes with ln offering curves and returns the
+// negotiated group. The client trusts any certificate, so the group is the
+// only reason a handshake can fail.
+func dialAttestedListener(
+	t *testing.T, ln net.Listener, curves []tls.CurveID,
+) (tls.CurveID, error) {
+	t.Helper()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_ = c.(*tls.Conn).Handshake()
+	}()
+	conn, err := tls.DialWithDialer(
+		&net.Dialer{Timeout: 5 * time.Second}, "tcp", ln.Addr().String(),
+		&tls.Config{
+			MinVersion:         tls.VersionTLS13,
+			CurvePreferences:   curves,
+			InsecureSkipVerify: true, //nolint:gosec // throwaway test certificate
+		},
+	)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	return conn.ConnectionState().CurveID, nil
+}
+
+func TestAttestedListenerRequireHybridTLS(t *testing.T) {
+	t.Parallel()
+	certFile, keyFile := writeConfidentialSpaceTLSFixture(t)
+	listen := func(require bool) net.Listener {
+		ln, _, _, err := attestedListener(config.KESAgentConfig{
+			AttestedListenAddress:    "127.0.0.1:0",
+			AttestedTLSCertFile:      certFile,
+			AttestedTLSKeyFile:       keyFile,
+			AttestedRequireHybridTLS: require,
+		})
+		if err != nil {
+			t.Fatalf("attestedListener: %v", err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln
+	}
+	classical := []tls.CurveID{tls.X25519}
+
+	curve, err := dialAttestedListener(t, listen(false), classical)
+	if err != nil || curve != tls.X25519 {
+		t.Fatalf("default, classical client: curve=%s err=%v, want X25519", curve, err)
+	}
+	curve, err = dialAttestedListener(t, listen(true), nil)
+	if err != nil || curve != tls.X25519MLKEM768 {
+		t.Fatalf("required, hybrid client: curve=%s err=%v", curve, err)
+	}
+	_, err = dialAttestedListener(t, listen(true), classical)
+	if err == nil || !strings.Contains(err.Error(), "handshake failure") {
+		t.Fatalf("required, classical client: got %v, want handshake failure", err)
+	}
+}
+
+func TestAttestedListenerRequireHybridTLSRefusesPlaintext(t *testing.T) {
+	t.Parallel()
+	ln, _, _, err := attestedListener(config.KESAgentConfig{
+		AttestedListenAddress:    "127.0.0.1:0",
+		AttestedPlaintext:        true,
+		AttestedRequireHybridTLS: true,
+	})
+	if err == nil {
+		_ = ln.Close()
+		t.Fatal("attested_require_hybrid_tls with attested_plaintext was accepted")
+	}
+	if !strings.Contains(err.Error(), "attested_require_hybrid_tls") {
+		t.Fatalf("error %q does not name attested_require_hybrid_tls", err)
 	}
 }
 

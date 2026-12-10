@@ -142,7 +142,12 @@ example by a sidecar or the network.
 | Plain TCP | `attested_plaintext: true` | Nothing at the transport. |
 
 `attested_plaintext` cannot be combined with the TLS certificate, key or client
-CA files; the agent refuses to start. All modes speak the same protocol: hello,
+CA files; the agent refuses to start. A TLS 1.3 client without the hybrid key
+exchange still negotiates a classical one by default. Set
+`attested_require_hybrid_tls: true` (env `KESAGENT_ATTESTED_REQUIRE_HYBRID_TLS`)
+to offer only X25519MLKEM768 and refuse such a client; the agent refuses to
+start with it and `attested_plaintext` or without `attested_listen_address`,
+and a TLS-terminating proxy in front of the listener breaks it. All modes speak the same protocol: hello,
 the attestation exchange, then sign frames. Only mutual TLS establishes the
 verified client identity required by a `sign_client_spki_sha256` grant; the
 other modes cannot admit a signing or control session. The agent logs which

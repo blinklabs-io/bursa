@@ -135,6 +135,16 @@ func BuildBackends(
 				c.Name,
 			)
 		}
+		// only the attested backends read require_hybrid_tls; elsewhere it
+		// would leave the link classical without an error
+		if c.RequireHybridTLS && c.Type != "nitro" &&
+			c.Type != "confidential-space" && c.Type != "armory" {
+			return nil, fmt.Errorf(
+				"%s backend %q: require_hybrid_tls applies only to nitro, confidential-space and armory backends",
+				c.Type,
+				c.Name,
+			)
+		}
 		switch c.Type {
 		case "software":
 			b := backend.NewSoftwareBackend(c.Name)
