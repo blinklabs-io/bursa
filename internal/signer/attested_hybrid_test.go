@@ -86,3 +86,21 @@ func TestLoadAttestedEnclaveRequireHybridTLSNeedsHTTPS(t *testing.T) {
 		t.Fatalf("got %v, want an https requirement", err)
 	}
 }
+
+// Only the attested backends read require_hybrid_tls; on any other type it
+// would silently leave the link classical.
+func TestBuildBackendsRequireHybridTLSOnlyAttested(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{"software", "sops", "vault", "pkcs11"} {
+		cfg := config.SignerBackendConfig{
+			Name:             typ,
+			Type:             typ,
+			Path:             t.TempDir(),
+			RequireHybridTLS: true,
+		}
+		_, err := BuildBackends(t.Context(), []config.SignerBackendConfig{cfg})
+		if err == nil || !strings.Contains(err.Error(), "require_hybrid_tls") {
+			t.Fatalf("%s with require_hybrid_tls: got %v, want a require_hybrid_tls error", typ, err)
+		}
+	}
+}

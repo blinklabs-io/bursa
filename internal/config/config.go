@@ -318,7 +318,7 @@ type SignerBackendConfig struct {
 	TLSCAFile         string                   `yaml:"tls_ca_file"`          // confidential-space: PEM CA for the workload HTTPS certificate
 	TLSClientCertFile string                   `yaml:"tls_client_cert_file"` // confidential-space: PEM client certificate presented to the workload
 	TLSClientKeyFile  string                   `yaml:"tls_client_key_file"`  // confidential-space: PEM private key for tls_client_cert_file
-	RequireHybridTLS  bool                     `yaml:"require_hybrid_tls"`   // nitro, confidential-space, armory: offer only X25519MLKEM768 to the enclave, which needs an https address; a TLS-terminating proxy in the path breaks it
+	RequireHybridTLS  bool                     `yaml:"require_hybrid_tls"`   // nitro, confidential-space, armory (refused on other types): offer only X25519MLKEM768 to the enclave, which needs an https address, so not the unix socket of bursa nitro proxy; a TLS-terminating proxy in the path breaks it
 	Profile           string                   `yaml:"profile"`              // confidential-space: optional workload profile; armory: required device profile; sops: optional profile binding the backend to one network; nitro: optional, one of the profiles the enclave serves
 	IdentityPublicKey string                   `yaml:"identity_public_key"`  // armory: device identity public key (hex), pinned
 	HostKeyFile       string                   `yaml:"host_key_file"`        // armory/nitro: host signing key file authenticating signing requests
