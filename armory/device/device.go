@@ -534,7 +534,9 @@ func handle[Req, Resp any](
 		fn,
 		func(w http.ResponseWriter, resp Resp) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(resp)
+			if err := json.NewEncoder(w).Encode(resp); err != nil {
+				s.logf("write response: %v", err)
+			}
 		},
 	)
 }
