@@ -664,3 +664,26 @@ func TestNewStoreRequirePostQuantumRefusesClassicalRecipient(t *testing.T) {
 		t.Fatalf("default refused a classical recipient: %v", err)
 	}
 }
+
+func TestFileStoreSaveRequirePostQuantumRefusesClassicalRecipient(t *testing.T) {
+	t.Parallel()
+	classical, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+	// Built without NewStore, so only the save-time check can refuse.
+	store := newFileStore(t.TempDir(), &config.Config{
+		Age: config.AgeConfig{
+			Recipients:         classical.Recipient().String(),
+			RequirePostQuantum: true,
+		},
+	})
+	w, err := store.CreateWallet("pq-wallet")
+	require.NoError(t, err)
+	w.PutItem("mnemonic", "secret seed phrase")
+	err = w.Save(context.Background())
+	require.ErrorContains(t, err, "age.require_post_quantum")
+
+	onDisk, err := os.ReadFile(store.walletPath("pq-wallet"))
+	if err == nil {
+		assert.NotContains(t, string(onDisk), "secret seed phrase")
+	}
+}
