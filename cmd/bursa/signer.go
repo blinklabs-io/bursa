@@ -163,6 +163,18 @@ func shutdownSignerServers(
 	return nil
 }
 
+// newSignerCallerACL builds the caller ACL from signer.callers and applies
+// signer.require_mldsa65_staged_key_attestation to it.
+func newSignerCallerACL(sc config.SignerConfig) (*api.CallerACL, error) {
+	grants, err := signer.BuildCallerACL(sc.Callers)
+	if err != nil {
+		return nil, err
+	}
+	acl := api.NewCallerACL(grants)
+	acl.SetRequireMLDSA65Attestation(sc.RequireMLDSA65StagedKeyAttestation)
+	return acl, nil
+}
+
 func newSignerHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
@@ -309,7 +321,7 @@ key.`,
 				logger.Error("invalid signer.authorized_keys", "error", err)
 				os.Exit(1)
 			}
-			aclMap, err := signer.BuildCallerACL(cfg.Signer.Callers)
+			acl, err := newSignerCallerACL(cfg.Signer)
 			if err != nil {
 				logger.Error("invalid signer.callers", "error", err)
 				os.Exit(1)
@@ -326,10 +338,6 @@ key.`,
 				logger.Error("invalid signer.policy_hook_url", "error", err)
 				os.Exit(1)
 			}
-			acl := api.NewCallerACL(aclMap)
-			acl.SetRequireMLDSA65Attestation(
-				cfg.Signer.RequireMLDSA65StagedKeyAttestation,
-			)
 			if !acl.Restricted() {
 				logger.Warn(
 					"no signer.callers configured; any valid token may use any configured key",
