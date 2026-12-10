@@ -142,7 +142,8 @@ kes_agent:
   # refused.
   # staged_key_attestation_key_file: "/run/secrets/kes-agent/attest.key"
   # Refuse to start in sign mode without the key file above, rather than
-  # attesting with the classical TLS key (default false).
+  # attesting with the classical TLS key (default false). Sign mode only: the
+  # agent refuses to start with it set in serve-key mode.
   # require_staged_key_attestation_key: false   # env: KESAGENT_REQUIRE_STAGED_KEY_ATTESTATION_KEY
 
   # Optional remote sign service for Dingo. This is available only in sign

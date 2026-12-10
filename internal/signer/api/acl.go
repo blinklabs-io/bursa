@@ -133,8 +133,10 @@ func (a *CallerACL) AllowsOpCert(
 // attestation. The caller must hold the cold key, and the attestation must
 // verify: a valid signature by a KES agent pinned for that cold key, over
 // exactly kesVKey, the cold key hash and, when the pin names one, the agent
-// profile. A request with an attestation is never decided on its kes_vkeys
-// entry alone, so an attestation that fails is refused rather than ignored.
+// profile. When SetRequireMLDSA65Attestation is on, the attestation must also
+// be signed by an ML-DSA-65 key. A request with an attestation is never
+// decided on its kes_vkeys entry alone, so an attestation that fails is
+// refused rather than ignored.
 func (a *CallerACL) AuthorizeAttestedOpCert(
 	caller string,
 	hash backend.KeyHash,
