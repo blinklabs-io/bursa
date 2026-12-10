@@ -507,6 +507,11 @@ recipients are still accepted, and the agent logs a warning naming each one at
 startup: a key sealed to one can be decrypted later by an adversary who keeps
 the ciphertext and can break X25519.
 
+To refuse them, set `age.require_post_quantum: true` (or
+`AGE_REQUIRE_POST_QUANTUM=true`). The agent then fails at startup with an
+error naming the setting when `age_recipients` holds any recipient that is not
+`age1pq1...`.
+
 `age_recipients` and `age_identity_file` are set together and only with
 `type: postgres` or `type: sqlite`. Like other secret key files, `age_identity_file` is refused
 when group or other users can access it. The keys live in the `kes_agent_key` table, created on first

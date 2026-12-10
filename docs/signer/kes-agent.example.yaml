@@ -87,7 +87,9 @@ kes_agent:
   #   # both or neither. Anything holding the identity can read the stored key,
   #   # and so can database backups. The key is not re-sealed as it evolves, so
   #   # the stored copy has no KES forward security. The identity file must not
-  #   # be readable by group or other users.
+  #   # be readable by group or other users. A recipient that is not
+  #   # post-quantum hybrid (age1pq1...) only logs a warning; to refuse it,
+  #   # set require_post_quantum: true in the top-level age section below.
   #   age_recipients: ["age1pq1..."]
   #   age_identity_file: "/etc/bursa/kes-agent-age.txt"
   #   key_poll_interval: "10s"  # how often to look for a newly installed key
@@ -173,6 +175,11 @@ kes_agent:
   # Without platform evidence: attestation_provider: "none" (no
   # attester_address). A client may pin the server certificate public key; the
   # agent logs its SHA-256 SPKI fingerprint at startup as server_spki_sha256.
+
+# Refuse any kes_agent.store.age_recipients entry that is not a post-quantum
+# hybrid (age1pq1...) recipient: the agent then fails at startup.
+# age:
+#   require_post_quantum: true      # env: AGE_REQUIRE_POST_QUANTUM
 
 # Optional Prometheus metrics endpoint on a dedicated listener, which also
 # serves /healthz and /readyz (`bursa kes-agent ready` queries /readyz for an

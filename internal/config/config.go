@@ -384,6 +384,11 @@ type AwsConfig struct {
 // SOPS_AGE_KEY_FILE.
 type AgeConfig struct {
 	Recipients string `yaml:"recipients" envconfig:"AGE_RECIPIENTS"`
+	// RequirePostQuantum refuses every age recipient that is not a
+	// post-quantum hybrid (age1pq1...) recipient, for SOPS wallet storage and
+	// for kes_agent.store.age_recipients. Unset, such recipients only log a
+	// warning.
+	RequirePostQuantum bool `yaml:"require_post_quantum" envconfig:"AGE_REQUIRE_POST_QUANTUM"`
 }
 
 type LoggingConfig struct {

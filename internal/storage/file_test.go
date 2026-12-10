@@ -633,3 +633,55 @@ func TestFileStoreKeySelectionIsFixedAtConstruction(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(onDisk), `"sops"`)
 }
+
+func TestNewStoreRequirePostQuantumRefusesClassicalRecipient(t *testing.T) {
+	t.Parallel()
+	classical, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := func(recipient string, require bool) *config.Config {
+		return &config.Config{
+			Storage: config.StorageConfig{Backend: "file", Dir: t.TempDir()},
+			Age: config.AgeConfig{
+				Recipients:         recipient,
+				RequirePostQuantum: require,
+			},
+		}
+	}
+	_, err = NewStore(cfg(classical.Recipient().String(), true))
+	if err == nil || !strings.Contains(err.Error(), "age.require_post_quantum") {
+		t.Fatalf("err = %v, want it to name age.require_post_quantum", err)
+	}
+	if _, err := NewStore(cfg(hybrid.Recipient().String(), true)); err != nil {
+		t.Fatalf("hybrid recipient refused: %v", err)
+	}
+	if _, err := NewStore(cfg(classical.Recipient().String(), false)); err != nil {
+		t.Fatalf("default refused a classical recipient: %v", err)
+	}
+}
+
+func TestFileStoreSaveRequirePostQuantumRefusesClassicalRecipient(t *testing.T) {
+	t.Parallel()
+	classical, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+	// Built without NewStore, so only the save-time check can refuse.
+	store := newFileStore(t.TempDir(), &config.Config{
+		Age: config.AgeConfig{
+			Recipients:         classical.Recipient().String(),
+			RequirePostQuantum: true,
+		},
+	})
+	w, err := store.CreateWallet("pq-wallet")
+	require.NoError(t, err)
+	w.PutItem("mnemonic", "secret seed phrase")
+	err = w.Save(context.Background())
+	require.ErrorContains(t, err, "age.require_post_quantum")
+
+	_, err = os.Stat(store.walletPath("pq-wallet"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}

@@ -103,6 +103,13 @@ func masterKeys(cfg *config.Config, logger *slog.Logger) ([]skeys.MasterKey, err
 		if err != nil {
 			return nil, fmt.Errorf("invalid age recipients: %w", err)
 		}
+		if cfg.Age.RequirePostQuantum {
+			if err := config.RequirePostQuantumAgeRecipients(
+				splitEntries(cfg.Age.Recipients),
+			); err != nil {
+				return nil, err
+			}
+		}
 		warnClassicalAgeRecipients(logger, splitEntries(cfg.Age.Recipients))
 		for _, k := range ageKeys {
 			keys = append(keys, k)

@@ -318,7 +318,7 @@ func TestKesAgentKeySealer(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			sealer, poll, err := kesAgentKeySealer(tc.in, slog.Default())
+			sealer, poll, err := kesAgentKeySealer(tc.in, false, slog.Default())
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)
@@ -359,5 +359,33 @@ func TestValidateKesAgentStoreGuards(t *testing.T) {
 	}
 	if err := validateKesAgentStoreGuards(lite, withoutFile); err != nil {
 		t.Fatalf("sqlite without guard_file: %v", err)
+	}
+}
+
+func TestKesAgentKeySealerRequirePostQuantum(t *testing.T) {
+	t.Parallel()
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	classical, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idFile := filepath.Join(t.TempDir(), "id.txt")
+	if err := os.WriteFile(idFile, []byte(id.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sc := config.KESAgentStoreConfig{
+		Type:            "sqlite",
+		AgeRecipients:   []string{id.Recipient().String(), classical.Recipient().String()},
+		AgeIdentityFile: idFile,
+	}
+	_, _, err = kesAgentKeySealer(sc, true, slog.Default())
+	if err == nil || !strings.Contains(err.Error(), "age.require_post_quantum") {
+		t.Fatalf("err = %v, want it to name age.require_post_quantum", err)
+	}
+	if _, _, err := kesAgentKeySealer(sc, false, slog.Default()); err != nil {
+		t.Fatalf("default refused a classical recipient: %v", err)
 	}
 }
