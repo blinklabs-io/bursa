@@ -1236,6 +1236,32 @@ func TestConfiguredAWSStoreIsWiredToProtectedWalletRoutes(t *testing.T) {
 	assert.JSONEq(t, `["wallet-1"]`, response.Body.String())
 }
 
+func TestLegacyWalletStoreRequirePostQuantumRefusesClassicalRecipient(t *testing.T) {
+	t.Parallel()
+	classical, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+	// No storage backend and no KMS resource: the API falls back to the
+	// legacy Google Secret Manager store without calling the factory.
+	cfg := &config.Config{
+		Google: config.GoogleConfig{Project: "test-project"},
+		Age: config.AgeConfig{
+			Recipients:         classical.Recipient().String(),
+			RequirePostQuantum: true,
+		},
+	}
+	factory := func(*config.Config) (storage.Store, error) {
+		t.Fatal("factory called without a configured backend")
+		return nil, nil
+	}
+	_, err = configuredWalletStoreWithFactory(cfg, factory)
+	require.ErrorContains(t, err, "age.require_post_quantum")
+
+	cfg.Age.RequirePostQuantum = false
+	store, err := configuredWalletStoreWithFactory(cfg, factory)
+	require.NoError(t, err)
+	require.Nil(t, store)
+}
+
 func TestWalletCreateFailsClosedWhenConfiguredStoreCannotPersist(t *testing.T) {
 	cfg := config.GetConfig()
 	original := *cfg
