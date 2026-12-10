@@ -286,7 +286,7 @@ func (s *Service) ResetHandler(reset func()) http.HandlerFunc {
 
 			return struct{}{}, nil
 		},
-		func(w http.ResponseWriter, _ struct{}) {
+		func(w http.ResponseWriter, _ *http.Request, _ struct{}) {
 			fmt.Fprintln(w, "resetting")
 		},
 	)
@@ -408,7 +408,9 @@ func handleEncryptedAdmin[Req any, P interface {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			s.logf("admin %s: write response: %v", route, err)
+		}
 	}
 }
 
