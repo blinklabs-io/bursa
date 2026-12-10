@@ -109,14 +109,16 @@ func NewKeySealer(
 	if identityFile == "" {
 		return nil, errors.New("kesagent: an age identity file is required")
 	}
-	rs, err := age.ParseRecipients(strings.NewReader(strings.Join(recipients, "\n")))
-	if err != nil {
-		return nil, fmt.Errorf("kesagent: parse age recipients: %w", err)
-	}
+	// Checked before parsing: age.ParseRecipients rejects SSH recipients as
+	// an unknown type, which would hide which setting refused them.
 	if requirePostQuantum {
 		if err := config.RequirePostQuantumAgeRecipients(recipients); err != nil {
 			return nil, fmt.Errorf("kesagent: %w", err)
 		}
+	}
+	rs, err := age.ParseRecipients(strings.NewReader(strings.Join(recipients, "\n")))
+	if err != nil {
+		return nil, fmt.Errorf("kesagent: parse age recipients: %w", err)
 	}
 	if logger == nil {
 		logger = slog.Default()

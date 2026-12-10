@@ -1095,6 +1095,13 @@ func TestNewKeySealerRequirePostQuantum(t *testing.T) {
 	if !strings.Contains(err.Error(), classical.Recipient().String()) {
 		t.Fatalf("error %q does not name the classical line", err)
 	}
+	// age.ParseRecipients rejects SSH recipients outright, so the policy
+	// must run first for the error to name the setting.
+	ssh := []string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"}
+	_, err = NewKeySealer(ssh, path, true, nil)
+	if err == nil || !strings.Contains(err.Error(), "age.require_post_quantum") {
+		t.Fatalf("SSH recipient error %v does not name age.require_post_quantum", err)
+	}
 	if _, err := NewKeySealer(mixed[:1], path, true, nil); err != nil {
 		t.Fatalf("hybrid-only recipients refused: %v", err)
 	}
