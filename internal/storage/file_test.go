@@ -682,8 +682,6 @@ func TestFileStoreSaveRequirePostQuantumRefusesClassicalRecipient(t *testing.T) 
 	err = w.Save(context.Background())
 	require.ErrorContains(t, err, "age.require_post_quantum")
 
-	onDisk, err := os.ReadFile(store.walletPath("pq-wallet"))
-	if err == nil {
-		assert.NotContains(t, string(onDisk), "secret seed phrase")
-	}
+	_, err = os.Stat(store.walletPath("pq-wallet"))
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
