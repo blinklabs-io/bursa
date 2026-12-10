@@ -178,3 +178,21 @@ func TestHTTPEnclaveRequireHybridTLSNeedsHTTPS(t *testing.T) {
 		}
 	}
 }
+
+// http.DefaultTransport sets up HTTP/2 when cloned, which leaves it a non-nil
+// TLS config without a minimum version, so the plain HTTPS path must set the
+// TLS 1.3 minimum on an existing config too.
+func TestHTTPEnclaveRequireHybridTLSSetsTLS13Minimum(t *testing.T) {
+	t.Parallel()
+	enc, err := NewHTTPEnclave("https://127.0.0.1:8443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.RequireHybridTLS(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := enc.client.Transport.(*http.Transport).TLSClientConfig
+	if cfg == nil || cfg.MinVersion != tls.VersionTLS13 {
+		t.Fatalf("TLS client config %+v, want MinVersion TLS 1.3", cfg)
+	}
+}

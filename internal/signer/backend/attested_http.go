@@ -221,9 +221,12 @@ func (e *HTTPEnclave) RequireHybridTLS() error {
 		transport = def
 	}
 	transport = transport.Clone()
+	// a cloned http.DefaultTransport already carries a TLS config, without a
+	// minimum version
 	if transport.TLSClientConfig == nil {
-		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13}
+		transport.TLSClientConfig = &tls.Config{}
 	}
+	transport.TLSClientConfig.MinVersion = tls.VersionTLS13
 	transport.TLSClientConfig.CurvePreferences = []tls.CurveID{
 		tls.X25519MLKEM768,
 	}
