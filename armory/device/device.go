@@ -532,10 +532,10 @@ func handle[Req, Resp any](
 	return handleWithResponse(
 		s,
 		fn,
-		func(w http.ResponseWriter, resp Resp) {
+		func(w http.ResponseWriter, r *http.Request, resp Resp) {
 			w.Header().Set("Content-Type", "application/json")
 			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				s.logf("write response: %v", err)
+				s.logf("%s: write response: %v", r.URL.Path, err)
 			}
 		},
 	)
@@ -544,7 +544,7 @@ func handle[Req, Resp any](
 func handleWithResponse[Req, Resp any](
 	s *Service,
 	fn func(Req) (Resp, error),
-	write func(http.ResponseWriter, Resp),
+	write func(http.ResponseWriter, *http.Request, Resp),
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// before the body is read or the chip touched
@@ -575,7 +575,7 @@ func handleWithResponse[Req, Resp any](
 			return
 		}
 
-		write(w, resp)
+		write(w, r, resp)
 	}
 }
 

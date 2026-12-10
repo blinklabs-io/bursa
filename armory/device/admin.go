@@ -286,7 +286,7 @@ func (s *Service) ResetHandler(reset func()) http.HandlerFunc {
 
 			return struct{}{}, nil
 		},
-		func(w http.ResponseWriter, _ struct{}) {
+		func(w http.ResponseWriter, _ *http.Request, _ struct{}) {
 			fmt.Fprintln(w, "resetting")
 		},
 	)
