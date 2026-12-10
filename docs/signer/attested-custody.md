@@ -676,7 +676,8 @@ the same `--require-hybrid-tls` flag. On the backend the setting needs an
 `https` address. A TLS-terminating proxy in the path breaks it, which is why it
 is off by default. The `nitro` and `armory` backends take the same setting only
 with an `https` address, which the `unix://` socket of `bursa nitro proxy` and
-the armory's plain `http://` link are not; other backend types refuse it.
+the armory's plain `http://` link are not. Backend types other than
+`confidential-space`, `nitro` and `armory` refuse it.
 
 The credential file must be a Google external-account configuration that uses
 `https://sts.googleapis.com/v1/token`, does not impersonate a service account,

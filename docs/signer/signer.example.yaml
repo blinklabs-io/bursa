@@ -141,7 +141,7 @@ signer:
     #   tls_ca_file: "/etc/bursa/confidential-space-ca.pem"
     #   tls_client_cert_file: "/etc/bursa/confidential-space-client.pem"
     #   tls_client_key_file: "/etc/bursa/confidential-space-client-key.pem"
-    #   require_hybrid_tls: false             # offer only X25519MLKEM768 to the workload
+    #   require_hybrid_tls: false             # true -> offer only X25519MLKEM768 to the workload
     # - name: "armory"
     #   type: "armory"
     #   address: "http://10.0.0.1"
