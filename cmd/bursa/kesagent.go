@@ -925,6 +925,11 @@ func kesAgentProfiles(
 	if err := validateRemoteClientTransport(kc); err != nil {
 		return nil, err
 	}
+	if kc.AttestedRequireHybridTLS && kc.AttestedListenAddress == "" {
+		return nil, errors.New(
+			"kes_agent.attested_require_hybrid_tls requires kes_agent.attested_listen_address",
+		)
+	}
 	if len(kc.Profiles) == 0 {
 		p, err := kesAgentProfile(config.KESAgentProfileConfig{
 			Name:              kesagent.DefaultProfileName,

@@ -99,7 +99,8 @@ type KESAgentConfig struct {
 	// AttestedRequireHybridTLS makes the TLS listener offer only the
 	// X25519MLKEM768 key exchange, so a client without it is refused instead of
 	// negotiating a classical exchange. A TLS-terminating proxy in front of the
-	// listener breaks it. It needs TLS and is refused with attested_plaintext.
+	// listener breaks it. It needs attested_listen_address with TLS, and is
+	// refused without a listen address or with attested_plaintext.
 	AttestedRequireHybridTLS bool `yaml:"attested_require_hybrid_tls" envconfig:"KESAGENT_ATTESTED_REQUIRE_HYBRID_TLS"`
 	// StagedKeyAttestationKeyFile optionally holds an ML-DSA-65 identity key
 	// seed (64 hex characters) that signs staged-key attestations in sign mode

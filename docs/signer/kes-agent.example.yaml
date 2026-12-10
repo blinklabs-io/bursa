@@ -154,8 +154,9 @@ kes_agent:
   # signing session.
   # attested_plaintext: false
   # Offer only the hybrid X25519MLKEM768 key exchange and refuse a client
-  # without it. Needs the TLS certificate and key, is refused with
-  # attested_plaintext, and a TLS-terminating proxy in front breaks it.
+  # without it. Needs attested_listen_address and the TLS certificate and key,
+  # is refused with attested_plaintext, and a TLS-terminating proxy in front
+  # breaks it.
   # attested_require_hybrid_tls: false   # env: KESAGENT_ATTESTED_REQUIRE_HYBRID_TLS
   # Client certificates that may open a signing session for this profile.
   # Needs attested_client_ca_file and no attested_plaintext. With profiles, set
