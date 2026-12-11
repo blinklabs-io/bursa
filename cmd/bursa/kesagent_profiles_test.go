@@ -369,3 +369,27 @@ func TestKESAgentProfilesSinglePoolCarriesNetworkMagic(t *testing.T) {
 		t.Fatalf("profiles = %+v", got)
 	}
 }
+
+// The listener is the only reader of attested_require_hybrid_tls, so without
+// one the setting would be dropped silently.
+func TestKESAgentProfilesHybridTLSNeedsAttestedListener(t *testing.T) {
+	t.Parallel()
+	kc := config.KESAgentConfig{
+		ColdVKeyHex:              testColdVKeyHex,
+		SystemStart:              "2022-10-25T00:00:00Z",
+		SlotLength:               1,
+		SlotsPerKESPeriod:        129600,
+		MaxKESEvolutions:         62,
+		GuardFile:                "/var/lib/bursa/guard.json",
+		AttestedRequireHybridTLS: true,
+	}
+	_, err := kesAgentProfiles(kc)
+	if err == nil || !strings.Contains(err.Error(),
+		"kes_agent.attested_require_hybrid_tls requires kes_agent.attested_listen_address") {
+		t.Fatalf("err = %v, want an attested_listen_address requirement", err)
+	}
+	kc.AttestedListenAddress = "127.0.0.1:3002"
+	if _, err := kesAgentProfiles(kc); err != nil {
+		t.Fatalf("with a listen address: %v", err)
+	}
+}

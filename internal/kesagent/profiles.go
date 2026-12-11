@@ -478,7 +478,7 @@ func (a *Agent) DropKey(target string) error {
 	if err != nil {
 		return err
 	}
-	return p.DropKey(target)
+	return p.DropKey(context.Background(), target)
 }
 
 // Info returns the sole profile's status, or with several profiles a

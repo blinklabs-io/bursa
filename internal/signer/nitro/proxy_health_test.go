@@ -26,6 +26,7 @@ type healthyEnclave struct{ stateEnclave }
 func (e *healthyEnclave) Inventory(
 	context.Context,
 	[]byte,
+	string,
 ) (backend.AttestedInventory, error) {
 	return backend.AttestedInventory{Version: backend.AttestedProtocol}, nil
 }

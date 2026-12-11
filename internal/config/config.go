@@ -96,6 +96,20 @@ type KESAgentConfig struct {
 	// AttestedPlaintext serves the attested protocol on plain TCP. The TLS
 	// certificate, key and client CA files must then be unset.
 	AttestedPlaintext bool `yaml:"attested_plaintext"      envconfig:"KESAGENT_ATTESTED_PLAINTEXT"`
+	// AttestedRequireHybridTLS makes the TLS listener offer only the
+	// X25519MLKEM768 key exchange, so a client without it is refused instead of
+	// negotiating a classical exchange. A TLS-terminating proxy in front of the
+	// listener breaks it. It needs attested_listen_address with TLS, and is
+	// refused without a listen address or with attested_plaintext.
+	AttestedRequireHybridTLS bool `yaml:"attested_require_hybrid_tls" envconfig:"KESAGENT_ATTESTED_REQUIRE_HYBRID_TLS"`
+	// StagedKeyAttestationKeyFile optionally holds an ML-DSA-65 identity key
+	// seed (64 hex characters) that signs staged-key attestations in sign mode
+	// instead of the TLS certificate key. A signer grant pins its SPKI.
+	StagedKeyAttestationKeyFile string `yaml:"staged_key_attestation_key_file" envconfig:"KESAGENT_STAGED_KEY_ATTESTATION_KEY_FILE"`
+	// RequireStagedKeyAttestationKey makes sign mode refuse to start without
+	// staged_key_attestation_key_file, rather than attesting with the attested
+	// listener's classical TLS key. Defaults to false.
+	RequireStagedKeyAttestationKey bool `yaml:"require_staged_key_attestation_key" envconfig:"KESAGENT_REQUIRE_STAGED_KEY_ATTESTATION_KEY"`
 	// AttestationProvider identifies the verifier the producer must use.
 	AttestationProvider string `yaml:"attestation_provider"    envconfig:"KESAGENT_ATTESTATION_PROVIDER"`
 	// AttesterAddress is an HTTPS, loopback HTTP, or Unix-socket provider adapter
@@ -122,19 +136,24 @@ type KESAgentConfig struct {
 
 // KESAgentStoreConfig selects where the KES agent keeps its slot guard.
 type KESAgentStoreConfig struct {
-	// Type is "file" (the default when empty: each profile's guard_file) or
-	// "postgres" (a shared PostgreSQL database; guard_file must be unset).
+	// Type is "file" (the default when empty: each profile's guard_file),
+	// "postgres" (a shared PostgreSQL database) or "sqlite" (a SQLite file
+	// for one agent on one host). guard_file must be unset with the last two.
 	Type string `yaml:"type"`
 	// DSNEnv names an environment variable holding the PostgreSQL connection
 	// string, so credentials stay out of the config file. A non-loopback
 	// host requires sslmode=verify-full.
 	DSNEnv string `yaml:"dsn_env"`
+	// Path is the SQLite database file of type "sqlite". It holds the slot
+	// guard and, with the age settings, the sealed KES key, so it must be on
+	// durable storage that only this agent's user can access.
+	Path string `yaml:"path"`
 	// AgeRecipients and AgeIdentityFile, set together and only with type
-	// "postgres", make the replicas share each profile's KES key: a staged
-	// key is sealed with age to AgeRecipients and kept in the database, and
-	// every replica unseals the installed key with the identities in
-	// AgeIdentityFile. Without them each replica keeps its own key in
-	// memory only.
+	// "postgres" or "sqlite", keep each profile's KES key in the store: a
+	// staged key is sealed with age to AgeRecipients and kept in the
+	// database, and the installed key is unsealed with the identities in
+	// AgeIdentityFile, by every replica (postgres) or at every restart
+	// (sqlite). Without them each agent keeps its key in memory only.
 	AgeRecipients   []string `yaml:"age_recipients"`
 	AgeIdentityFile string   `yaml:"age_identity_file"`
 	// KeyPollInterval is how often each replica checks the database for a
@@ -192,6 +211,13 @@ type SignerConfig struct {
 	// is set, a client cert is optional (tls.VerifyClientCertIfGiven) and other
 	// auth modes remain available on connections without one.
 	RequireClientCert bool `yaml:"require_client_cert"         envconfig:"SIGNER_REQUIRE_CLIENT_CERT"`
+	// RequireHybridTLS makes the TLS listener offer only the X25519MLKEM768
+	// key exchange, so a client without it is refused instead of negotiating a
+	// classical exchange. It needs tls_cert_file and tls_key_file.
+	RequireHybridTLS bool `yaml:"require_hybrid_tls"          envconfig:"SIGNER_REQUIRE_HYBRID_TLS"`
+	// RequireMLDSA65StagedKeyAttestation makes the opcert endpoint accept only
+	// ML-DSA-65 staged-key attestations. Defaults to false.
+	RequireMLDSA65StagedKeyAttestation bool `yaml:"require_mldsa65_staged_key_attestation" envconfig:"SIGNER_REQUIRE_MLDSA65_STAGED_KEY_ATTESTATION"`
 	// RequestSignSkewSeconds is the ± timestamp window (seconds) accepted for
 	// authorized-keys request signatures. Zero uses the 60s default.
 	RequestSignSkewSeconds int `yaml:"request_sign_skew_seconds"   envconfig:"SIGNER_REQUEST_SIGN_SKEW_SECONDS"`
@@ -220,12 +246,17 @@ type SignerConfig struct {
 	PolicyHookTimeoutMs uint   `yaml:"policy_hook_timeout_ms"      envconfig:"SIGNER_POLICY_HOOK_TIMEOUT_MS"`
 }
 
-// SignerAuthorizedKeyConfig registers an Ed25519 public key that may
-// authenticate via the authorized-keys request-signing scheme. Caller is the
-// identity fed to the CallerACL; Ed25519PubkeyHex is the hex-encoded 32-byte
-// public key that must verify the request signature.
+// SignerAuthorizedKeyConfig registers a public key that may authenticate via
+// the authorized-keys request-signing scheme. Caller is the identity fed to the
+// CallerACL. Algorithm selects the signature scheme: "ed25519" (the default
+// when empty) or "mldsa65" (ML-DSA-65, FIPS 204). PublicKeyHex is the
+// hex-encoded packed public key; for ed25519 the legacy Ed25519PubkeyHex field
+// (32-byte key) may be used instead. Exactly one key field must be set, and
+// Ed25519PubkeyHex is only valid with the ed25519 algorithm.
 type SignerAuthorizedKeyConfig struct {
 	Caller           string `yaml:"caller"`
+	Algorithm        string `yaml:"algorithm"`
+	PublicKeyHex     string `yaml:"public_key_hex"`
 	Ed25519PubkeyHex string `yaml:"ed25519_pubkey_hex"`
 }
 
@@ -295,7 +326,8 @@ type SignerBackendConfig struct {
 	TLSCAFile         string                   `yaml:"tls_ca_file"`          // confidential-space: PEM CA for the workload HTTPS certificate
 	TLSClientCertFile string                   `yaml:"tls_client_cert_file"` // confidential-space: PEM client certificate presented to the workload
 	TLSClientKeyFile  string                   `yaml:"tls_client_key_file"`  // confidential-space: PEM private key for tls_client_cert_file
-	Profile           string                   `yaml:"profile"`              // confidential-space: optional workload profile; armory: required device profile; sops: optional profile binding the backend to one network; Nitro leaves this empty
+	RequireHybridTLS  bool                     `yaml:"require_hybrid_tls"`   // nitro, confidential-space, armory (refused on other types): offer only X25519MLKEM768 to the enclave, which needs an https address, so not the unix socket of bursa nitro proxy; a TLS-terminating proxy in the path breaks it
+	Profile           string                   `yaml:"profile"`              // confidential-space: optional workload profile; armory: required device profile; sops: optional profile binding the backend to one network; nitro: optional, one of the profiles the enclave serves
 	IdentityPublicKey string                   `yaml:"identity_public_key"`  // armory: device identity public key (hex), pinned
 	HostKeyFile       string                   `yaml:"host_key_file"`        // armory/nitro: host signing key file authenticating signing requests
 	Protocol          string                   `yaml:"protocol"`             // armory: sign protocol for transaction bodies: "1" (default), "negotiate" (version 2, falling back to 1), or "2" (version 2 only)
@@ -332,6 +364,10 @@ type ApiConfig struct {
 	ListenPort    uint   `yaml:"port"               envconfig:"API_LISTEN_PORT"`
 	TLSCertFile   string `yaml:"tls_cert_file"      envconfig:"API_TLS_CERT_FILE"`
 	TLSKeyFile    string `yaml:"tls_key_file"       envconfig:"API_TLS_KEY_FILE"`
+	// RequireHybridTLS makes the TLS listener offer only the X25519MLKEM768
+	// key exchange, so a client without it is refused instead of negotiating a
+	// classical exchange. It needs tls_cert_file and tls_key_file.
+	RequireHybridTLS bool `yaml:"require_hybrid_tls" envconfig:"API_REQUIRE_HYBRID_TLS"`
 	// JWTSecret enables HS256 bearer authentication for sensitive legacy API
 	// routes. Keep it in an environment variable or an external secret store;
 	// do not commit it to a config file.
@@ -370,6 +406,11 @@ type AwsConfig struct {
 // SOPS_AGE_KEY_FILE.
 type AgeConfig struct {
 	Recipients string `yaml:"recipients" envconfig:"AGE_RECIPIENTS"`
+	// RequirePostQuantum refuses every age recipient that is not a
+	// post-quantum hybrid (age1pq1...) recipient, for SOPS wallet storage and
+	// for kes_agent.store.age_recipients. Unset, such recipients only log a
+	// warning.
+	RequirePostQuantum bool `yaml:"require_post_quantum" envconfig:"AGE_REQUIRE_POST_QUANTUM"`
 }
 
 type LoggingConfig struct {

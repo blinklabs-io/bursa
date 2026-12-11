@@ -16,10 +16,20 @@ import (
 	"testing"
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
+	"github.com/blinklabs-io/bursa/internal/signer/opcertrule"
 	"github.com/stretchr/testify/require"
 )
 
 const testForeignKMSKey = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+
+// explicitScopes is the unprofiled scope after an explicit issue at counter
+// with the given payload hash and no recorded KES period.
+func explicitScopes(counter uint64, payloadHash []byte) map[string]scopeState {
+	return map[string]scopeState{"": {
+		rule:        opcertrule.Record(opcertrule.State{}, counter, 0),
+		payloadHash: payloadHash,
+	}}
+}
 
 // signCounter signs an opcert at the issue counter and returns the sealed
 // state released with the signature.
@@ -128,9 +138,9 @@ func TestReloadRefusesUnauthenticSealedState(t *testing.T) {
 	sealKey := testSealKey(t)
 	foreignPub, _, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-	foreignPool, err := sealCounterState(sealKey, foreignPub, env.KMSKeyID, 5, hashPayload(make([]byte, 48)))
+	foreignPool, err := sealCounterState(sealKey, foreignPub, env.KMSKeyID, explicitScopes(5, hashPayload(make([]byte, 48))))
 	require.NoError(t, err)
-	foreignKMS, err := sealCounterState(sealKey, env.PublicKey, testForeignKMSKey, 5, hashPayload(make([]byte, 48)))
+	foreignKMS, err := sealCounterState(sealKey, env.PublicKey, testForeignKMSKey, explicitScopes(5, hashPayload(make([]byte, 48))))
 	require.NoError(t, err)
 	tampered := bytes.Clone(signed.SealedState)
 	tampered[len(tampered)-1] ^= 1
@@ -175,8 +185,8 @@ func TestReloadNeverLowersLoadedCounter(t *testing.T) {
 	// a higher stored state does raise it
 	// (the stored hash is of another payload, so counter 20 stays refused)
 	high, err := sealCounterState(
-		testSealKey(t), env.PublicKey, env.KMSKeyID, 20,
-		hashPayload(make([]byte, 48)),
+		testSealKey(t), env.PublicKey, env.KMSKeyID,
+		explicitScopes(20, hashPayload(make([]byte, 48))),
 	)
 	require.NoError(t, err)
 	require.NoError(t, reloadWithState(service, env, high))

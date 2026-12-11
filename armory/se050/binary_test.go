@@ -110,6 +110,60 @@ func TestWriteBinaryCreatesThenWritesChunks(t *testing.T) {
 	}
 }
 
+// TestWriteBinaryLargeObject writes an object of the size four ML-DSA-65 host
+// key slots take: the chunks stay within a short APDU and the offsets and file
+// length fit their 16-bit TLVs.
+func TestWriteBinaryLargeObject(t *testing.T) {
+	t.Parallel()
+
+	const size = 4 * (4 + 8 + 1952)
+
+	data := make([]byte, size)
+	for i := range data {
+		data[i] = byte(i) ^ byte(i>>8)
+	}
+
+	s, se := newScriptedSE(ok(appendTLV(nil, tag1, []byte{resultFailure})))
+
+	if err := se.WriteBinary(0x20e50021, data); err != nil {
+		t.Fatal(err)
+	}
+
+	chunks := (size + maxBinaryChunk - 1) / maxBinaryChunk
+	if len(s.commands) != 1+chunks {
+		t.Fatalf("got %d APDUs, want exist check + %d writes", len(s.commands), chunks)
+	}
+
+	var got []byte
+
+	for i, c := range s.commands[1:] {
+		if len(c) > 5+255 {
+			t.Fatalf("write %d is %d bytes, over a short APDU", i, len(c))
+		}
+
+		off, err := findTLV(c[5:], tag2)
+		if err != nil || int(be16(off)) != i*maxBinaryChunk {
+			t.Fatalf("write %d offset % x, %v", i, off, err)
+		}
+
+		chunk, err := findTLV(c[5:], tag4)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got = append(got, chunk...)
+	}
+
+	if !bytes.Equal(got, data) {
+		t.Fatal("chunks do not reassemble the object")
+	}
+
+	if v, err := findTLV(s.commands[1][5:], tag3); err != nil ||
+		int(be16(v)) != size {
+		t.Fatalf("file length TLV % x, %v", v, err)
+	}
+}
+
 func TestWriteBinaryRecreatesOnSizeChange(t *testing.T) {
 	s, se := newScriptedSE(
 		ok(appendTLV(nil, tag1, []byte{resultSuccess})),           // exists
@@ -180,5 +234,52 @@ func TestFreeMemoryParse(t *testing.T) {
 		[]byte{memPersistent},
 	) {
 		t.Fatalf("memory type % x", v)
+	}
+}
+
+func TestFormatFreeMemory(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		in   uint16
+		want string
+	}{
+		{"zero", 0, "0 bytes"},
+		{"exact", 0x7a12, "31250 bytes"},
+		{"just below cap", 0x7ffe, "32766 bytes"},
+		{"capped", 0x7fff, "at least 32767 bytes"},
+		{"above cap", 0x8000, "at least 32767 bytes"},
+		{"max", 0xffff, "at least 32767 bytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := FormatFreeMemory(tc.in); got != tc.want {
+				t.Fatalf(
+					"FormatFreeMemory(%#x) = %q, want %q",
+					tc.in,
+					got,
+					tc.want,
+				)
+			}
+		})
+	}
+}
+
+// TestFreeMemoryCappedReport drives a raw capped applet response through
+// FreeMemory and the report formatter.
+func TestFreeMemoryCappedReport(t *testing.T) {
+	t.Parallel()
+
+	_, se := newScriptedSE(ok(appendTLV(nil, tag1, []byte{0x7f, 0xff})))
+
+	n, err := se.FreeMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := FormatFreeMemory(n); got != "at least 32767 bytes" {
+		t.Fatalf("report = %q", got)
 	}
 }

@@ -17,6 +17,7 @@ package kesagent
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -198,11 +199,24 @@ func (p *profile) syncInstalledKey(ctx context.Context) error {
 	// would otherwise look older than the key that install just activated.
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.syncStagedLocked(ctx)
 	rec, ok, err := p.keys.Installed(ctx, p.keyPool, p.keyNetwork)
 	if err != nil {
 		p.setLoadErrLocked(err)
 		p.noteKeyErrorLocked("read the installed KES key", err)
 		return err
+	}
+	if !ok && p.seenSet {
+		// The record this replica installed or loaded is gone: another
+		// replica dropped the key, so stop serving it.
+		p.active.close()
+		p.setActiveLocked(nil)
+		p.guardedSet = false
+		p.wipeQueuedPushesLocked()
+		p.seenSet = false
+		// No key at all, so not an exhausted one either.
+		p.metrics.setExhausted(false)
+		p.logger.Info("dropped KES key removed from the shared key store")
 	}
 	if !ok || (p.seenSet && rec.Generation == p.seenGen &&
 		bytes.Equal(rec.OpCert, p.seenOpCert)) {
@@ -220,6 +234,41 @@ func (p *profile) syncInstalledKey(ctx context.Context) error {
 	}
 	p.markSeenLocked(rec.Generation, rec.OpCert)
 	return nil
+}
+
+// syncStagedLocked forgets the key this replica staged once the store no
+// longer holds it as the staged record: another replica dropped it, staged a
+// newer key over it, or installed it. A key this replica is staging now is
+// written to the store before p.staged is set, so it is never forgotten here.
+// A failed read keeps the local staged key and does not affect Ready. Caller
+// holds p.mu.
+func (p *profile) syncStagedLocked(ctx context.Context) {
+	if p.staged == nil {
+		return
+	}
+	rec, ok, err := p.keys.Staged(ctx, p.keyPool, p.keyNetwork)
+	if err != nil {
+		if msg := err.Error(); msg != p.lastStagedErr {
+			p.lastStagedErr = msg
+			p.logger.Error(
+				"shared KES key store: read the staged KES key",
+				"error",
+				err,
+			)
+		}
+		return
+	}
+	p.lastStagedErr = ""
+	if ok && bytes.Equal(rec.KESVKey, p.staged.vkey) {
+		return
+	}
+	p.logger.Info(
+		"staged KES key no longer in the shared key store",
+		"kes_vkey",
+		hex.EncodeToString(p.staged.vkey),
+	)
+	p.staged.close()
+	p.staged = nil
 }
 
 // loadRecordLocked activates an installed record after the same opcert

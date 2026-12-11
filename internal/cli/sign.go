@@ -76,7 +76,9 @@ func RunSignData(
 	if err != nil {
 		return fmt.Errorf("failed to marshal signature output: %w", err)
 	}
-	fmt.Println(string(out))
+	if err := printlnStdout(string(out)); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -92,6 +94,8 @@ func RunVerifyData(signatureHex, keyHex, payloadText, payloadHex string) error {
 	if !ok {
 		return errors.New("signature is INVALID")
 	}
-	fmt.Println("VALID")
+	if err := printlnStdout("VALID"); err != nil {
+		return err
+	}
 	return nil
 }

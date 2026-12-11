@@ -17,7 +17,9 @@ package confidentialspace
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -35,12 +37,14 @@ import (
 
 	"github.com/blinklabs-io/bursa"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
+	"github.com/blinklabs-io/bursa/internal/signer/signkey"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/curve25519"
 )
 
 // maxImportResponse bounds a challenge response: an attestation token of at
-// most maxTokenSize, which JSON carries base64-encoded, and a few small fields.
+// most maxTokenSize, which JSON carries base64-encoded, the ML-KEM-768
+// encapsulation key (1,580 bytes in base64) and a few small fields.
 const maxImportResponse = (maxTokenSize+2)/3*4 + 4<<10
 
 // ImportParams is what the operator seals to the workload.
@@ -57,8 +61,9 @@ type ImportParams struct {
 	// profiles of Profiles, under distinct keys.
 	Keys     map[string]ImportKey
 	Profiles []ImportProfile
-	// Authority is the provisioning authority's signing key.
-	Authority ed25519.PrivateKey
+	// Authority is the provisioning authority's signing key, Ed25519 or
+	// ML-DSA-65.
+	Authority crypto.Signer
 }
 
 // ImportKey is one profile's pool cold key: its Ed25519 seed and the pool's
@@ -83,6 +88,7 @@ func VerifyImportChallenge(
 	if ch.Version != ImportProtocol ||
 		len(ch.Challenge) != importChallengeSize ||
 		len(ch.PublicKey) != curve25519.PointSize ||
+		len(ch.KEMPublicKey) != mlkem.EncapsulationKeySize768 ||
 		len(ch.Attestation) == 0 {
 		return errors.New("import challenge is malformed")
 	}
@@ -90,7 +96,7 @@ func VerifyImportChallenge(
 		return fmt.Errorf("attestation does not cover the challenge: %w", err)
 	}
 	if err := verifier.Verify(
-		ctx, ch.Attestation, tokenNonceOf(ch.PublicKey),
+		ctx, ch.Attestation, tokenNonceOf(ch.PublicKey, ch.KEMPublicKey),
 	); err != nil {
 		return fmt.Errorf(
 			"attestation does not cover the workload's channel key: %w", err,
@@ -125,7 +131,7 @@ func buildImportRequest(
 	if (!multi && (len(p.Seed) != ed25519.SeedSize ||
 		len(p.VKey) != ed25519.PublicKeySize)) ||
 		(multi && (len(p.Seed) != 0 || len(p.VKey) != 0)) ||
-		len(p.Authority) != ed25519.PrivateKeySize ||
+		!validImportAuthority(p.Authority) ||
 		p.KMSKey == "" {
 		return ImportRequest{}, errors.New("import parameters are incomplete")
 	}
@@ -200,15 +206,22 @@ func buildImportRequest(
 		return ImportRequest{}, errors.New("workload channel key is invalid")
 	}
 	defer wipe(shared)
+	kemKey, err := mlkem.NewEncapsulationKey768(ch.KEMPublicKey)
+	if err != nil {
+		return ImportRequest{}, errors.New("workload KEM key is invalid")
+	}
+	kemShared, kemCiphertext := kemKey.Encapsulate()
+	defer wipe(kemShared)
 	bind := importBinding
 	if multi {
 		bind = importBindingKeys
 	}
 	binding := bind(
-		route, ch.Challenge, tokenNonceOf(ch.PublicKey), ch.PublicKey,
-		clientKey, p.KMSKey, names,
+		route, ch.Challenge, tokenNonceOf(ch.PublicKey, ch.KEMPublicKey),
+		ch.PublicKey, clientKey, ch.KEMPublicKey, kemCiphertext,
+		p.KMSKey, names,
 	)
-	key, err := importChannelKey(shared, binding)
+	key, err := importChannelKey(shared, kemShared, binding)
 	if err != nil {
 		return ImportRequest{}, err
 	}
@@ -222,17 +235,35 @@ func buildImportRequest(
 		return ImportRequest{}, fmt.Errorf("generate nonce: %w", err)
 	}
 	ciphertext := aead.Seal(nil, nonce, body, binding)
+	authorization, err := signkey.Sign(
+		p.Authority, importAuthorizationDigest(binding, ciphertext),
+	)
+	if err != nil {
+		return ImportRequest{}, fmt.Errorf("sign import authorization: %w", err)
+	}
 	return ImportRequest{
 		Version:         protocol,
 		Challenge:       bytes.Clone(ch.Challenge),
 		Profiles:        names,
 		ClientPublicKey: clientKey,
+		KEMCiphertext:   kemCiphertext,
 		Nonce:           nonce,
 		Ciphertext:      ciphertext,
-		Authorization: ed25519.Sign(
-			p.Authority, importAuthorizationDigest(binding, ciphertext),
-		),
+		Authorization:   authorization,
 	}, nil
+}
+
+// validImportAuthority reports whether a is a usable Ed25519 or ML-DSA-65
+// signing key. An Ed25519 key of the wrong length would panic in Public.
+func validImportAuthority(a crypto.Signer) bool {
+	if a == nil {
+		return false
+	}
+	if k, ok := a.(ed25519.PrivateKey); ok {
+		return len(k) == ed25519.PrivateKeySize
+	}
+	_, err := signkey.SignerPublicKey(a)
+	return err == nil
 }
 
 // ImportClient talks to an import-mode workload over mutual TLS.
@@ -243,10 +274,13 @@ type ImportClient struct {
 
 // NewImportClient creates a client for the workload at address, which must be
 // https. It refuses a client certificate whose key is the provisioning
-// authority's: the two identities must differ.
+// authority's: the two identities must differ. requireHybrid offers only
+// X25519MLKEM768, so a workload without it is refused instead of negotiating a
+// classical exchange; a TLS-terminating proxy in the path breaks it.
 func NewImportClient(
 	address, caFile, certFile, keyFile string,
-	authority ed25519.PublicKey,
+	authority []byte,
+	requireHybrid bool,
 ) (*ImportClient, error) {
 	rootPEM, err := os.ReadFile(caFile)
 	if err != nil {
@@ -269,16 +303,20 @@ func NewImportClient(
 	if err != nil {
 		return nil, fmt.Errorf("load TLS client certificate: %w", err)
 	}
-	return newImportClient(address, authority, &tls.Config{
+	tlsConfig := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		RootCAs:      roots,
 		Certificates: []tls.Certificate{certificate},
-	})
+	}
+	if requireHybrid {
+		tlsConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	}
+	return newImportClient(address, authority, tlsConfig)
 }
 
 func newImportClient(
 	address string,
-	authority ed25519.PublicKey,
+	authority []byte,
 	tlsConfig *tls.Config,
 ) (*ImportClient, error) {
 	u, err := url.Parse(address)
@@ -293,8 +331,7 @@ func newImportClient(
 		if err != nil {
 			return nil, fmt.Errorf("parse TLS client certificate: %w", err)
 		}
-		if key, ok := leaf.PublicKey.(ed25519.PublicKey); ok &&
-			key.Equal(authority) {
+		if isAuthorityCertificate(leaf, authority) {
 			return nil, errors.New(
 				"the provisioning authority must not be the TLS client identity",
 			)

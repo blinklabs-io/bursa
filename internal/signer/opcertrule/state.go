@@ -35,6 +35,10 @@ type State struct {
 // Apply returns the state after an opcert-next request and the issue number
 // chosen, or the rule that refused it.
 func Apply(cur State, chain, period uint64) (State, uint64, error) {
+	// the last issue number has no successor
+	if cur.LastIssued == math.MaxUint64 {
+		return State{}, 0, ErrOutOfRange
+	}
 	// A record from before opcert-next has no last-issued number; the
 	// explicit path issued every number below NextIssueNumber in sequence, so
 	// the last one is the number before it.

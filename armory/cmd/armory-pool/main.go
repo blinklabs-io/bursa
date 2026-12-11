@@ -33,6 +33,7 @@ package main
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
@@ -126,7 +127,7 @@ type session struct {
 	identity ed25519.PublicKey
 	profile  string
 	// hostKey authenticates signing requests when set
-	hostKey ed25519.PrivateKey
+	hostKey crypto.Signer
 }
 
 func randomNonce() ([]byte, error) {
@@ -161,11 +162,18 @@ func (s *session) inventory() (map[string]ed25519.PublicKey, error) {
 		}
 
 		req.Challenge = ch.Challenge
-		req.HostKey = s.hostKey.Public().(ed25519.PublicKey)
-		req.HostSignature = ed25519.Sign(
+		if req.HostKey, err = device.HostPublicKey(s.hostKey); err != nil {
+			return nil, err
+		}
+
+		req.HostSignature, err = device.SignHost(
 			s.hostKey,
 			device.InventoryRequestBinding(req),
 		)
+		if err != nil {
+			return nil, err
+		}
+
 		inv = device.Inventory{}
 
 		if err = s.c.post("/v1/inventory", req, &inv); err != nil {
@@ -611,6 +619,11 @@ func runIO(args []string, stdin io.Reader, stdout io.Writer) error {
 		return s.signLog(*seq, wantHash, stdout)
 	case "host-key":
 		out := sf.String("out", "", "host signing key file to create")
+		hostAlg := sf.String(
+			"algorithm",
+			algEd25519,
+			"host key algorithm: "+algEd25519+" or "+algMLDSA65,
+		)
 		hostScope := sf.String(
 			"scope",
 			"",
@@ -625,7 +638,7 @@ func runIO(args []string, stdin io.Reader, stdout io.Writer) error {
 			return errors.New("-out is required")
 		}
 
-		return newHostKey(*out, *hostScope, stdout)
+		return newHostKey(*out, *hostScope, *hostAlg, stdout)
 	case "provision", "wipe", "reset":
 		hk := sf.String(
 			"host-key",

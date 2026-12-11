@@ -29,7 +29,7 @@ const ProtocolSummary = "bursa-attested-signer/2"
 
 // identityDomain separates device identity proofs from every other identity
 // key signature.
-const identityDomain = "bursa-armory-identity/1"
+const identityDomain = "bursa-armory-identity/2"
 
 // inventoryProfileDomain separates a profile-bound inventory attestation from
 // the legacy unprofiled inventory binding.
@@ -42,10 +42,11 @@ type KeyInfo struct {
 }
 
 // IdentityBinding is the digest the device identity key signs to authenticate
-// an ephemeral encryption key for one private-key provisioning route.
+// the ephemeral X25519 and ML-KEM-768 encryption keys for one private-key
+// provisioning route.
 func IdentityBinding(
 	req IdentityProofRequest,
-	publicKey, encryptionPublicKey []byte,
+	publicKey, encryptionPublicKey, kemPublicKey []byte,
 ) []byte {
 	h := sha256.New()
 
@@ -56,6 +57,7 @@ func IdentityBinding(
 		req.Challenge,
 		req.HostPublicKey,
 		encryptionPublicKey,
+		kemPublicKey,
 		publicKey,
 	} {
 		h.Write([]byte(strconv.Itoa(len(field)) + ":"))

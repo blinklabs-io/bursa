@@ -18,6 +18,7 @@
 package hostkey
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
@@ -27,17 +28,22 @@ import (
 	"strings"
 
 	"github.com/blinklabs-io/bursa/armory/device"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 const (
-	// Type is the text envelope type of a host signing key file.
+	// Type is the text envelope type of an Ed25519 host signing key file.
 	Type = "ArmoryHostSigningKey_ed25519"
+	// TypeMLDSA65 is the text envelope type of an ML-DSA-65 host signing key
+	// file: its cborHex holds the 32-byte FIPS 204 seed.
+	TypeMLDSA65 = "ArmoryHostSigningKey_mldsa65"
 	// Description is the text envelope description of a host signing key file.
 	Description = "Armory host signing key"
 )
 
-// Read reads a host signing key file, refusing one others can read.
-func Read(file string) (ed25519.PrivateKey, error) {
+// Read reads a host signing key file, refusing one others can read. The
+// envelope type selects the algorithm: an Ed25519 or an ML-DSA-65 key.
+func Read(file string) (crypto.Signer, error) {
 	fi, err := os.Stat(file)
 	if err != nil {
 		return nil, err
@@ -69,12 +75,24 @@ func Read(file string) (ed25519.PrivateKey, error) {
 		return nil, fmt.Errorf("bad cborHex: %w", err)
 	}
 
-	if env.Type != Type {
-		return nil, fmt.Errorf("envelope type %q, want %q", env.Type, Type)
+	if env.Type != Type && env.Type != TypeMLDSA65 {
+		return nil, fmt.Errorf(
+			"envelope type %q, want %q or %q",
+			env.Type,
+			Type,
+			TypeMLDSA65,
+		)
 	}
 
 	if len(raw) != 34 || raw[0] != 0x58 || raw[1] != 0x20 {
 		return nil, errors.New("host key cborHex is not a 32-byte seed")
+	}
+
+	if env.Type == TypeMLDSA65 {
+		seed := [mldsa65.SeedSize]byte(raw[2:])
+		_, priv := mldsa65.NewKeyFromSeed(&seed)
+
+		return priv, nil
 	}
 
 	return ed25519.NewKeyFromSeed(raw[2:]), nil
@@ -84,12 +102,21 @@ func Read(file string) (ed25519.PrivateKey, error) {
 // the host signature over the request binding.
 func Authenticate(
 	req device.SignRequest,
-	key ed25519.PrivateKey,
+	key crypto.Signer,
 	challenge []byte,
-) device.SignRequest {
-	req.Challenge = challenge
-	req.HostKey = key.Public().(ed25519.PublicKey)
-	req.HostSignature = ed25519.Sign(key, device.RequestBinding(req))
+) (device.SignRequest, error) {
+	pub, err := device.HostPublicKey(key)
+	if err != nil {
+		return req, err
+	}
 
-	return req
+	req.Challenge = challenge
+	req.HostKey = pub
+
+	req.HostSignature, err = device.SignHost(key, device.RequestBinding(req))
+	if err != nil {
+		return req, err
+	}
+
+	return req, nil
 }

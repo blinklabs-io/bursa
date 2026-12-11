@@ -31,6 +31,13 @@ var ErrWalletNotFound = errors.New("wallet not found")
 // configuration. It returns the appropriate Store implementation
 // for the configured backend type.
 func NewStore(cfg *config.Config) (Store, error) {
+	if cfg.Age.RequirePostQuantum {
+		if err := config.RequirePostQuantumAgeRecipients(
+			strings.Split(cfg.Age.Recipients, ","),
+		); err != nil {
+			return nil, err
+		}
+	}
 	switch cfg.Storage.Backend {
 	case "file":
 		store := newFileStore(cfg.Storage.Dir, cfg)

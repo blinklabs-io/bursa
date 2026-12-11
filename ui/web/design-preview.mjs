@@ -42,7 +42,7 @@ const data = {
   '/wallet/contacts': [],
   '/wallet/settings/history-expiry': { enabled: false, restart_required: false },
   '/vault/tpm/status': { available: false, reason: 'TPM is unavailable in this design preview.', enabled: false, pcrBound: false },
-  '/wallet/rewards': { rewards: [], provisional: false, note: '' },
+  '/wallet/rewards': { rewards: Array.from({ length: 12 }, (_, i) => ({ epoch: 500 + i, amount: String(2200000 + (i % 4) * 650000), type: i === 6 ? 'leader' : 'member', pool_id: poolId })), provisional: true, note: 'Synthetic reward records for the design preview.' },
   '/connector/grants': { paired: false, extension_id: '', origins: [] },
   '/wallet/dex/pools': { pools: dexPools },
 };
@@ -87,6 +87,7 @@ createServer(async (req, res) => {
   }
   if (req.method !== 'GET') return json({ error: 'Design preview: transactions and persistent changes are disabled.' }, 403);
   if (path === '/wallet/settings/nft-media') return json({ available: true, enabled: mediaEnabled });
+  if (path === '/wallet/settings/external-handle-lookup') return json({ available: true, enabled: false });
   if (path === '/wallet/nft') return json(nfts);
   const nftIndex = nfts.findIndex(n => path === `/wallet/nft/${n.unit}/image`);
   if (nftIndex >= 0) {

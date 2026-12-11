@@ -294,6 +294,13 @@ func runBringup(r *Report, s *signer, svc *device.Service) {
 
 	r.Logf("random: %x", rnd)
 
+	// informational: a failure here does not fail bring-up
+	if free, err := se.FreeMemory(); err != nil {
+		r.Logf("free persistent memory: %v", err)
+	} else {
+		r.Logf("free persistent memory: %s", se050.FormatFreeMemory(free))
+	}
+
 	pass := keyTests(r, se)
 	pass = selfTestLedger(r) && pass
 

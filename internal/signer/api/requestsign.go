@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/blinklabs-io/bursa/internal/signer/signkey"
 )
 
 // Authorized-keys request-signing headers.
@@ -34,7 +36,8 @@ import (
 //
 //	METHOD | PATH | HEX(SHA-256(body)) | TIMESTAMP | NONCE
 //
-// (fields joined by the literal byte '|') with its Ed25519 private key, where:
+// (fields joined by the literal byte '|') with its private key (Ed25519 by default, or the algorithm
+// configured for the caller in signer.authorized_keys), where:
 //
 //	METHOD    the HTTP request method, e.g. "POST" (as sent, upper-case)
 //	PATH      the request URL path, e.g. "/v1/sign" (no query string)
@@ -46,7 +49,9 @@ import (
 // and sends the headers:
 //
 //	X-Bursa-Key        caller identity naming a configured authorized key
-//	X-Bursa-Signature  lower-case hex of the 64-byte Ed25519 signature
+//	X-Bursa-Signature  lower-case hex of the detached signature: 64 bytes for
+//	                   Ed25519, 3309 bytes for ML-DSA-65 (FIPS 204, empty
+//	                   context string)
 //	X-Bursa-Timestamp  the TIMESTAMP above
 //	X-Bursa-Nonce      the NONCE above
 //
@@ -78,10 +83,6 @@ const defaultNonceCacheMaxBytes = int64(
 	defaultNonceCacheMax,
 ) * nonceCacheKeyBytes
 
-// An Ed25519 signature is fixed-width and is represented as lower-case hex in
-// the request header. Check that width before touching the request body.
-const maxSignatureHexLength = ed25519.SignatureSize * 2
-
 // maxSignedBody caps how many body bytes the authenticator will buffer to hash.
 // It matches the handler's own 1 MiB request-body limit.
 const maxSignedBody = 1 << 20
@@ -90,7 +91,7 @@ const maxSignedBody = 1 << 20
 // enforces replay protection (timestamp window + nonce cache). See the header
 // documentation above for the exact canonical scheme.
 type RequestSigningAuthenticator struct {
-	keys    map[string]ed25519.PublicKey // caller -> public key
+	keys    map[string]signkey.Verifier // caller -> verifier
 	skew    time.Duration
 	cache   *nonceCache
 	now     func() time.Time
@@ -106,15 +107,22 @@ type RequestSigningAuthenticator struct {
 // panics on a malformed key, and BuildAuthorizedKeys already validates length,
 // but this constructor is exported, so a future or external caller passing a
 // short key must not be able to turn an unauthenticated request into a panic.
+//
+// Callers using other algorithms are registered with WithVerifiers. An entry
+// there replaces an Ed25519 entry for the same caller.
 func NewRequestSigningAuthenticator(
 	keys map[string]ed25519.PublicKey,
 	skew time.Duration,
+	opts ...RequestSigningOption,
 ) *RequestSigningAuthenticator {
-	valid := make(map[string]ed25519.PublicKey, len(keys))
+	valid := make(map[string]signkey.Verifier, len(keys))
 	for caller, pub := range keys {
-		if len(pub) == ed25519.PublicKeySize {
-			valid[caller] = pub
+		if v, err := signkey.NewEd25519(pub); err == nil {
+			valid[caller] = v
 		}
+	}
+	for _, opt := range opts {
+		opt(valid)
 	}
 	if skew <= 0 {
 		skew = 60 * time.Second
@@ -129,6 +137,21 @@ func NewRequestSigningAuthenticator(
 		),
 		now:     time.Now,
 		maxBody: maxSignedBody,
+	}
+}
+
+// RequestSigningOption customises NewRequestSigningAuthenticator.
+type RequestSigningOption func(map[string]signkey.Verifier)
+
+// WithVerifiers registers caller -> verifier entries of any supported
+// algorithm. Nil verifiers are ignored.
+func WithVerifiers(verifiers map[string]signkey.Verifier) RequestSigningOption {
+	return func(m map[string]signkey.Verifier) {
+		for caller, v := range verifiers {
+			if v != nil {
+				m[caller] = v
+			}
+		}
 	}
 }
 
@@ -148,7 +171,7 @@ func (a *RequestSigningAuthenticator) Authenticate(
 	if caller == "" || tsStr == "" || nonce == "" {
 		return "", true, errInvalidSignature
 	}
-	pub, ok := a.keys[caller]
+	verifier, ok := a.keys[caller]
 	if !ok {
 		return "", true, errUnknownKey
 	}
@@ -162,8 +185,9 @@ func (a *RequestSigningAuthenticator) Authenticate(
 	}
 	// Reject malformed credentials before reading a potentially slow body;
 	// valid requests still hash and verify the exact body before the replay cache
-	// is changed.
-	if len(sig) != maxSignatureHexLength {
+	// is changed. Signatures are fixed-width per algorithm and sent as hex, so
+	// the width is the one registered for this caller's key.
+	if len(sig) != verifier.SignatureSize()*2 {
 		return "", true, errInvalidSignature
 	}
 	sigBytes, err := hex.DecodeString(sig)
@@ -183,7 +207,7 @@ func (a *RequestSigningAuthenticator) Authenticate(
 		tsStr,
 		nonce,
 	}, "|")
-	if !ed25519.Verify(pub, []byte(canonical), sigBytes) {
+	if !verifier.Verify([]byte(canonical), sigBytes) {
 		return "", true, errInvalidSignature
 	}
 	// Replay check runs only after the signature verifies, so unauthenticated

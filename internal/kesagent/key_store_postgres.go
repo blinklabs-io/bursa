@@ -278,6 +278,24 @@ func (s *PostgresKeyStore) Install(
 	return toUint64("generation", generation)
 }
 
+// Drop deletes the profile's installed and/or staged record.
+func (s *PostgresKeyStore) Drop(
+	ctx context.Context,
+	pool, network string,
+	installed, staged bool,
+) error {
+	if _, err := s.pool.Exec(ctx, `
+		DELETE FROM kes_agent_key
+		WHERE pool_key = $1 AND network = $2
+		  AND ((state = 'installed' AND $3::boolean)
+		    OR (state = 'staged' AND $4::boolean))`,
+		pool, network, installed, staged,
+	); err != nil {
+		return fmt.Errorf("kesagent: drop KES key: %w", err)
+	}
+	return nil
+}
+
 // alreadyInstalled decides an install that found no staged record: success
 // when kesVKey is installed with the same opcert, otherwise the reason.
 func alreadyInstalled(

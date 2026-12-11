@@ -123,6 +123,16 @@ func (e *badSignatureEnclave) Sign(
 // backend.Enclave elsewhere, to the proxy's enclave API.
 type proxyTestEnclave struct{ *badSignatureEnclave }
 
+// Inventory takes the profile the proxy forwards, which the embedded
+// backend.Enclave inventory does not.
+func (e proxyTestEnclave) Inventory(
+	ctx context.Context,
+	nonce []byte,
+	_ string,
+) (backend.AttestedInventory, error) {
+	return e.badSignatureEnclave.Inventory(ctx, nonce)
+}
+
 func (e proxyTestEnclave) Sign(
 	ctx context.Context,
 	request backend.AttestedRequest,

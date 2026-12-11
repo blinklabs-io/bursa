@@ -124,6 +124,15 @@ Wallet creation is `POST /api/wallet/create`; wallet responses are marked
 for example `https://wallet.example.com:8080/swagger/index.html`. Plain HTTP
 remains available only for loopback development when no TLS files are set.
 
+The API's HTTPS listener requires TLS 1.3; a client or proxy limited to TLS 1.2
+fails the handshake. Go prefers a mutually supported hybrid key exchange group
+and uses a classical group when no hybrid group is shared. Set
+`API_REQUIRE_HYBRID_TLS=true` / `api.require_hybrid_tls: true` to offer only the
+hybrid X25519MLKEM768 group, so a client without it is refused instead of
+negotiating a classical exchange. It needs the TLS files and breaks behind a
+proxy that terminates TLS with its own key exchange settings. The default is
+off.
+
 ```yaml
 api:
   address: 0.0.0.0
@@ -152,6 +161,13 @@ is rejected before encryption starts:
 Decryption uses the SOPS conventions: the AWS SDK credential chain, Google
 application default credentials, and `SOPS_AGE_KEY` or `SOPS_AGE_KEY_FILE` for
 age identities.
+
+By default an age recipient that is not a post-quantum hybrid (`age1pq1...`)
+recipient, such as X25519, SSH or plugin, is accepted and logged as a warning.
+Set `age.require_post_quantum: true` (`AGE_REQUIRE_POST_QUANTUM=true`) to refuse
+them: when `age.recipients` holds any other recipient, the API fails at
+startup and every wallet encryption fails, with an error naming the setting. The
+setting also applies to `kes_agent.store.age_recipients` of the KES agent.
 
 ### Wallet storage encryption
 

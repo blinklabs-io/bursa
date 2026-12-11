@@ -817,8 +817,25 @@ func TestStartServesTLSForAuthenticatedNonLoopbackAPI(t *testing.T) {
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 		require.NotNil(t, resp.TLS)
-		assert.GreaterOrEqual(t, resp.TLS.Version, uint16(tls.VersionTLS12))
+		assert.Equal(t, uint16(tls.VersionTLS13), resp.TLS.Version)
+		assert.Equal(t, tls.X25519MLKEM768, resp.TLS.CurveID)
 	}
+
+	tls12 := clientTLS.Clone()
+	tls12.MaxVersion = tls.VersionTLS12
+	conn, err := tls.Dial("tcp", apiListener.Addr().String(), tls12)
+	if err == nil {
+		_ = conn.Close()
+	}
+	require.ErrorContains(t, err, "protocol version not supported")
+
+	classical := clientTLS.Clone()
+	classical.CurvePreferences = []tls.CurveID{tls.X25519}
+	conn, err = tls.Dial("tcp", apiListener.Addr().String(), classical)
+	require.NoError(t, err)
+	assert.Equal(t, uint16(tls.VersionTLS13), conn.ConnectionState().Version)
+	assert.Equal(t, tls.X25519, conn.ConnectionState().CurveID)
+	require.NoError(t, conn.Close())
 
 	swaggerResp, err := client.Get(baseURL + "/swagger/doc.json")
 	assert.NoError(t, err)
@@ -830,6 +847,81 @@ func TestStartServesTLSForAuthenticatedNonLoopbackAPI(t *testing.T) {
 		assert.NoError(t, json.NewDecoder(swaggerResp.Body).Decode(&swaggerDoc))
 		assert.Equal(t, []string{"https"}, swaggerDoc.Schemes)
 	}
+}
+
+func TestStartRequireHybridTLSRefusesClassicalOnlyClient(t *testing.T) {
+	t.Parallel()
+
+	certFile, keyFile, clientTLS := writeTestTLSCertificate(t)
+	apiListener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	metricsListener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer metricsListener.Close()
+
+	cfg := &config.Config{
+		Api: config.ApiConfig{
+			ListenAddress:    "0.0.0.0",
+			JWTSecret:        "01234567890123456789012345678901",
+			JWTAudience:      testAPIAudience,
+			TLSCertFile:      certFile,
+			TLSKeyFile:       keyFile,
+			RequireHybridTLS: true,
+		},
+	}
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- Start(context.Background(), cfg, apiListener, metricsListener)
+	}()
+	t.Cleanup(func() {
+		_ = apiListener.Close()
+		select {
+		case <-serveErr:
+		case <-time.After(time.Second):
+			t.Error("API server did not stop after its listener closed")
+		}
+	})
+
+	hybrid := clientTLS.Clone()
+	hybrid.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	conn, err := tls.Dial("tcp", apiListener.Addr().String(), hybrid)
+	require.NoError(t, err)
+	assert.Equal(t, tls.X25519MLKEM768, conn.ConnectionState().CurveID)
+	require.NoError(t, conn.Close())
+
+	classical := clientTLS.Clone()
+	classical.CurvePreferences = []tls.CurveID{tls.X25519}
+	conn, err = tls.Dial("tcp", apiListener.Addr().String(), classical)
+	if err == nil {
+		_ = conn.Close()
+	}
+	// A received alert is a "remote error"; a dial failure is also a
+	// *net.OpError, so the Op is what pins the refusal to the server.
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || opErr == nil {
+		t.Fatalf("err = %v, want a *net.OpError", err)
+	}
+	assert.Equal(t, "remote error", opErr.Op)
+	require.ErrorContains(t, err, "handshake failure")
+}
+
+func TestAPITLSConfiguredRequireHybridTLSNeedsCertificate(t *testing.T) {
+	t.Parallel()
+
+	_, err := apiTLSConfigured(&config.Config{
+		Api: config.ApiConfig{RequireHybridTLS: true},
+	})
+	require.ErrorContains(t, err, "require_hybrid_tls")
+
+	tlsConfigured, err := apiTLSConfigured(&config.Config{
+		Api: config.ApiConfig{
+			RequireHybridTLS: true,
+			TLSCertFile:      "cert.pem",
+			TLSKeyFile:       "key.pem",
+		},
+	})
+	require.NoError(t, err)
+	assert.True(t, tlsConfigured)
 }
 
 func TestProtectedAPIHandlerRequiresBearerToken(t *testing.T) {
@@ -1217,6 +1309,32 @@ func TestConfiguredAWSStoreIsWiredToProtectedWalletRoutes(t *testing.T) {
 	mux.ServeHTTP(response, req)
 	assert.Equal(t, http.StatusOK, response.Code)
 	assert.JSONEq(t, `["wallet-1"]`, response.Body.String())
+}
+
+func TestLegacyWalletStoreRequirePostQuantumRefusesClassicalRecipient(t *testing.T) {
+	t.Parallel()
+	classical, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+	// No storage backend and no KMS resource: the API falls back to the
+	// legacy Google Secret Manager store without calling the factory.
+	cfg := &config.Config{
+		Google: config.GoogleConfig{Project: "test-project"},
+		Age: config.AgeConfig{
+			Recipients:         classical.Recipient().String(),
+			RequirePostQuantum: true,
+		},
+	}
+	factory := func(*config.Config) (storage.Store, error) {
+		t.Fatal("factory called without a configured backend")
+		return nil, nil
+	}
+	_, err = configuredWalletStoreWithFactory(cfg, factory)
+	require.ErrorContains(t, err, "age.require_post_quantum")
+
+	cfg.Age.RequirePostQuantum = false
+	store, err := configuredWalletStoreWithFactory(cfg, factory)
+	require.NoError(t, err)
+	require.Nil(t, store)
 }
 
 func TestWalletCreateFailsClosedWhenConfiguredStoreCannotPersist(t *testing.T) {

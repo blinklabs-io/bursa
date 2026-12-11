@@ -28,6 +28,9 @@ signer:
   # --- TLS (server-side). Both files required together. ---
   tls_cert_file: "/etc/bursa/signer/tls/server.crt"  # env: SIGNER_TLS_CERT_FILE
   tls_key_file: "/etc/bursa/signer/tls/server.key"   # env: SIGNER_TLS_KEY_FILE
+  # require_hybrid_tls: false   # env: SIGNER_REQUIRE_HYBRID_TLS
+  #   true -> offer only X25519MLKEM768 and refuse a client without it. Needs
+  #           the TLS files above; a TLS-terminating proxy in front breaks it.
 
   # --- mTLS client-certificate auth ---
   # When client_ca_cert is set, TLS client certificates are verified against
@@ -43,13 +46,18 @@ signer:
   # --- Authorized-keys request signing ---
   # Each caller signs the canonical string
   #   METHOD|PATH|sha256(body)|timestamp|nonce
-  # with its Ed25519 key and sends X-Bursa-{Signature,Timestamp,Nonce,Key}.
+  # with its Ed25519 or ML-DSA-65 key (per-caller `algorithm`) and sends
+  # X-Bursa-{Signature,Timestamp,Nonce,Key}.
   # request_sign_skew_seconds bounds the accepted ± timestamp window (default 60);
   # reused (key,nonce) pairs are rejected by a replay cache.
   # request_sign_skew_seconds: 60   # env: SIGNER_REQUEST_SIGN_SKEW_SECONDS
   # authorized_keys:
   #   - caller: "spo-ops@example.com"
-  #     ed25519_pubkey_hex: "0000000000000000000000000000000000000000000000000000000000000000"  # 32 bytes hex
+  #     # 32 bytes hex; algorithm defaults to ed25519
+  #     ed25519_pubkey_hex: "0000000000000000000000000000000000000000000000000000000000000000"
+  #   - caller: "pq-ops@example.com"
+  #     algorithm: mldsa65                # ed25519 (default) | mldsa65 (FIPS 204)
+  #     public_key_hex: "<1952-byte ML-DSA-65 public key, hex>"
 
   # Opt-in to running the plaintext software/file key backend while bound to a
   # non-loopback address. The software backend loads private key material into
@@ -133,6 +141,7 @@ signer:
     #   tls_ca_file: "/etc/bursa/confidential-space-ca.pem"
     #   tls_client_cert_file: "/etc/bursa/confidential-space-client.pem"
     #   tls_client_key_file: "/etc/bursa/confidential-space-client-key.pem"
+    #   require_hybrid_tls: false             # true -> offer only X25519MLKEM768 to the workload
     # - name: "armory"
     #   type: "armory"
     #   address: "http://10.0.0.1"
@@ -175,6 +184,12 @@ signer:
       # tx_policy: { ... }     # optional typed transaction policy
       # cip8_policy: { ... }   # optional typed CIP-8 policy
 
+  # --- Staged-key attestations ---
+  # Accept only ML-DSA-65 staged-key attestations on opcert requests that carry
+  # one (default false). Requests without an attestation are still decided by
+  # their kes_vkeys grant.
+  # require_mldsa65_staged_key_attestation: false   # env: SIGNER_REQUIRE_MLDSA65_STAGED_KEY_ATTESTATION
+
   # --- Caller ACL (optional). When present, unlisted subjects are denied all
   # keys; each subject is restricted to the listed key hashes. Operational
   # certificates additionally require an explicit cold-key/KES-key grant. ---
@@ -191,7 +206,9 @@ signer:
           # keys. An opcert request then carries the attestation printed by
           # `bursa kes-agent control gen-staged-key --attestation-out`, and any
           # key that agent staged for this cold key is certified without an
-          # entry above. spki_sha256 is the agent's logged server_spki_sha256.
+          # entry above. spki_sha256 is the agent's logged server_spki_sha256,
+          # or the attestation_spki_sha256 printed by gen-staged-key for an agent
+          # with an ML-DSA-65 staged_key_attestation_key_file.
           kes_agents:
             - spki_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
               profile: "pool-a"   # optional: only this agent profile

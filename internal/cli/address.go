@@ -16,7 +16,6 @@ package cli
 
 import (
 	"encoding/json"
-	"fmt"
 
 	"github.com/blinklabs-io/bursa"
 )
@@ -45,6 +44,8 @@ func RunAddressList(
 	if err != nil {
 		return err
 	}
-	fmt.Println(string(out))
+	if err := printlnStdout(string(out)); err != nil {
+		return err
+	}
 	return nil
 }

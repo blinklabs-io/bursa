@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/ed25519"
+	"crypto/mlkem"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -173,6 +174,11 @@ func TestPrivateKeyProvisioningAuthenticatesDeviceBeforeReading(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	attackerKEM, err := mlkem.GenerateKey768()
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	for _, tc := range []struct {
 		name, route, body string
 		// claimPinned makes the endpoint present the pinned public key but
@@ -215,6 +221,9 @@ func TestPrivateKeyProvisioningAuthenticatesDeviceBeforeReading(t *testing.T) {
 								EncryptionPublicKey: attackerEncryption.
 									PublicKey().
 									Bytes(),
+								KEMPublicKey: attackerKEM.
+									EncapsulationKey().
+									Bytes(),
 								Attestation: ed25519.Sign(
 									attacker,
 									device.IdentityBinding(
@@ -222,6 +231,9 @@ func TestPrivateKeyProvisioningAuthenticatesDeviceBeforeReading(t *testing.T) {
 										pub,
 										attackerEncryption.
 											PublicKey().
+											Bytes(),
+										attackerKEM.
+											EncapsulationKey().
 											Bytes(),
 									),
 								),

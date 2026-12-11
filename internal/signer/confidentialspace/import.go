@@ -19,9 +19,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -35,6 +39,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blinklabs-io/bursa/internal/signer/signkey"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/curve25519"
 )
@@ -51,8 +56,8 @@ const (
 	ImportChallengeRoute = "/v1/import/challenge"
 	ImportRoute          = "/v1/import"
 
-	importBindingDomain = "bursa-confidential-space-import-binding/1"
-	importKDFDomain     = "bursa-confidential-space-import-kdf/1"
+	importBindingDomain = "bursa-confidential-space-import-binding/2"
+	importKDFDomain     = "bursa-confidential-space-import-kdf/2"
 	importAuthDomain    = "bursa-confidential-space-import-authorization/1"
 
 	importChallengeSize = 32
@@ -77,13 +82,16 @@ var (
 )
 
 // ImportChallenge is the workload's answer to /v1/import/challenge: a one-use
-// X25519 public key and challenge, and an attestation token whose nonces are
-// hex(Challenge) and hex(SHA-256(PublicKey)).
+// X25519 public key, a one-use ML-KEM-768 encapsulation key and a challenge,
+// and an attestation token whose nonces are hex(Challenge) and
+// hex(tokenNonceOf(PublicKey, KEMPublicKey)). The seed is wrapped to both keys,
+// so recovering it takes breaking X25519 and ML-KEM-768.
 type ImportChallenge struct {
-	Version     string `json:"version"`
-	Challenge   []byte `json:"challenge"`
-	PublicKey   []byte `json:"public_key"`
-	Attestation []byte `json:"attestation"`
+	Version      string `json:"version"`
+	Challenge    []byte `json:"challenge"`
+	PublicKey    []byte `json:"public_key"`
+	KEMPublicKey []byte `json:"kem_public_key"`
+	Attestation  []byte `json:"attestation"`
 }
 
 // ImportProfile is one profile the import serves and the next operational
@@ -104,10 +112,13 @@ type ImportRequest struct {
 	Challenge       []byte   `json:"challenge"`
 	Profiles        []string `json:"profiles"`
 	ClientPublicKey []byte   `json:"client_public_key"`
-	Nonce           []byte   `json:"nonce"`
-	Ciphertext      []byte   `json:"ciphertext"`
-	// Authorization is the provisioning authority's Ed25519 signature over
-	// importAuthorizationDigest.
+	// KEMCiphertext is the ML-KEM-768 encapsulation to the workload's
+	// KEMPublicKey.
+	KEMCiphertext []byte `json:"kem_ciphertext"`
+	Nonce         []byte `json:"nonce"`
+	Ciphertext    []byte `json:"ciphertext"`
+	// Authorization is the provisioning authority's signature, Ed25519 or
+	// ML-DSA-65 as its key is, over importAuthorizationDigest.
 	Authorization []byte `json:"authorization"`
 }
 
@@ -127,14 +138,17 @@ type ImportConfig struct {
 	Tokens   TokenSource
 	Wrapper  KeyWrapper
 	Store    ImportStore
-	// Authority is the Ed25519 provisioning authority. It must not be
-	// the key of the mTLS client that presents the request.
-	Authority ed25519.PublicKey
+	// Authority is the provisioning authority's public key, Ed25519 or
+	// ML-DSA-65. It must not be the key of the mTLS client that presents
+	// the request.
+	Authority []byte
 }
 
 type importSession struct {
 	seed       []byte
+	kemKey     *mlkem.DecapsulationKey768
 	publicKey  []byte
+	kemPublic  []byte
 	challenge  []byte
 	tokenNonce []byte
 }
@@ -142,6 +156,8 @@ type importSession struct {
 func (s *importSession) wipe() {
 	if s != nil {
 		wipe(s.seed)
+		// The decapsulation key has no zeroing API; drop the reference.
+		s.kemKey = nil
 	}
 }
 
@@ -150,6 +166,8 @@ func (s *importSession) wipe() {
 // one the authorized request carries.
 type Importer struct {
 	cfg ImportConfig
+	// authority verifies the authorization of an import
+	authority signkey.Verifier
 
 	mu       sync.Mutex
 	session  *importSession
@@ -170,14 +188,16 @@ func NewImporter(cfg ImportConfig) (*Importer, error) {
 			"import mode requires token, KMS and state providers",
 		)
 	}
-	if len(cfg.Authority) != ed25519.PublicKeySize ||
-		bytes.Equal(cfg.Authority, make([]byte, ed25519.PublicKeySize)) {
+	authority, err := signkey.NewAuthority(cfg.Authority)
+	if err != nil {
 		return nil, errors.New(
-			"import mode requires an Ed25519 provisioning authority",
+			"import mode requires an Ed25519 or ML-DSA-65 provisioning authority",
 		)
 	}
 	cfg.Authority = bytes.Clone(cfg.Authority)
-	return &Importer{cfg: cfg, done: make(chan struct{})}, nil
+	return &Importer{
+		cfg: cfg, authority: authority, done: make(chan struct{}),
+	}, nil
 }
 
 // Done is closed once an import has been written.
@@ -193,37 +213,37 @@ func (i *Importer) Close() error {
 }
 
 // importBinding authenticates one import: the protocol version, the route, the
-// challenge, the token nonce, both X25519 public keys, the KMS key and the
-// sorted profile names. It is the key-derivation salt and the AEAD's
-// additional data.
+// challenge, the token nonce, both X25519 public keys, the ML-KEM encapsulation
+// key and ciphertext, the KMS key and the sorted profile names. It is the
+// key-derivation salt and the AEAD's additional data.
 func importBinding(
 	route string,
-	challenge, tokenNonce, workloadKey, clientKey []byte,
+	challenge, tokenNonce, workloadKey, clientKey, kemKey, kemCiphertext []byte,
 	kmsKey string,
 	profiles []string,
 ) []byte {
 	return bindImport(
 		ImportProtocol, route, challenge, tokenNonce, workloadKey, clientKey,
-		kmsKey, profiles,
+		kemKey, kemCiphertext, kmsKey, profiles,
 	)
 }
 
 // importBindingKeys is importBinding for ImportProtocolKeys.
 func importBindingKeys(
 	route string,
-	challenge, tokenNonce, workloadKey, clientKey []byte,
+	challenge, tokenNonce, workloadKey, clientKey, kemKey, kemCiphertext []byte,
 	kmsKey string,
 	profiles []string,
 ) []byte {
 	return bindImport(
 		ImportProtocolKeys, route, challenge, tokenNonce, workloadKey,
-		clientKey, kmsKey, profiles,
+		clientKey, kemKey, kemCiphertext, kmsKey, profiles,
 	)
 }
 
 func bindImport(
 	protocol, route string,
-	challenge, tokenNonce, workloadKey, clientKey []byte,
+	challenge, tokenNonce, workloadKey, clientKey, kemKey, kemCiphertext []byte,
 	kmsKey string,
 	profiles []string,
 ) []byte {
@@ -240,6 +260,8 @@ func bindImport(
 		tokenNonce,
 		workloadKey,
 		clientKey,
+		kemKey,
+		kemCiphertext,
 		[]byte(kmsKey),
 		[]byte(strconv.Itoa(len(profiles))),
 	} {
@@ -265,9 +287,15 @@ func importAuthorizationDigest(binding, ciphertext []byte) []byte {
 	return h.Sum(nil)
 }
 
-func importChannelKey(shared, binding []byte) ([]byte, error) {
+// importChannelKey derives the AEAD key from the X25519 and ML-KEM shared
+// secrets, both fixed-size, so the key is unknown unless both are.
+func importChannelKey(shared, kemShared, binding []byte) ([]byte, error) {
+	secret := make([]byte, 0, len(shared)+len(kemShared))
+	defer func() { wipe(secret) }()
+	secret = append(secret, shared...)
+	secret = append(secret, kemShared...)
 	return hkdf.Key(
-		sha256.New, shared, binding, importKDFDomain,
+		sha256.New, secret, binding, importKDFDomain,
 		chacha20poly1305.KeySize,
 	)
 }
@@ -291,13 +319,20 @@ func validateImportProfiles(profiles []string) error {
 	return nil
 }
 
-func tokenNonceOf(publicKey []byte) []byte {
-	sum := sha256.Sum256(publicKey)
-	return sum[:]
+// tokenNonceOf is the attestation nonce for the channel keys: SHA-256 over the
+// length-prefixed X25519 public key and ML-KEM encapsulation key.
+func tokenNonceOf(publicKey, kemKey []byte) []byte {
+	h := sha256.New()
+	for _, field := range [][]byte{publicKey, kemKey} {
+		_, _ = h.Write([]byte(strconv.Itoa(len(field)) + ":"))
+		_, _ = h.Write(field)
+	}
+	return h.Sum(nil)
 }
 
-// Challenge starts an import: it makes a one-use X25519 key pair and a fresh
-// challenge, replacing any earlier ones, and attests both.
+// Challenge starts an import: it makes a one-use X25519 key pair, a one-use
+// ML-KEM-768 key pair and a fresh challenge, replacing any earlier ones, and
+// attests the keys and the challenge.
 func (i *Importer) Challenge(ctx context.Context) (ImportChallenge, error) {
 	i.mu.Lock()
 	finished := i.finished
@@ -320,8 +355,15 @@ func (i *Importer) Challenge(ctx context.Context) (ImportChallenge, error) {
 		session.wipe()
 		return ImportChallenge{}, fmt.Errorf("derive channel key: %w", err)
 	}
+	kemKey, err := mlkem.GenerateKey768()
+	if err != nil {
+		session.wipe()
+		return ImportChallenge{}, fmt.Errorf("derive channel KEM key: %w", err)
+	}
+	session.kemKey = kemKey
 	session.publicKey = public
-	session.tokenNonce = tokenNonceOf(public)
+	session.kemPublic = kemKey.EncapsulationKey().Bytes()
+	session.tokenNonce = tokenNonceOf(public, session.kemPublic)
 	token, err := i.cfg.Tokens.Token(ctx, i.cfg.Audience, []string{
 		hex.EncodeToString(session.challenge),
 		hex.EncodeToString(session.tokenNonce),
@@ -345,10 +387,11 @@ func (i *Importer) Challenge(ctx context.Context) (ImportChallenge, error) {
 	i.session.wipe()
 	i.session = session
 	return ImportChallenge{
-		Version:     ImportProtocol,
-		Challenge:   bytes.Clone(session.challenge),
-		PublicKey:   bytes.Clone(session.publicKey),
-		Attestation: token,
+		Version:      ImportProtocol,
+		Challenge:    bytes.Clone(session.challenge),
+		PublicKey:    bytes.Clone(session.publicKey),
+		KEMPublicKey: bytes.Clone(session.kemPublic),
+		Attestation:  token,
 	}, nil
 }
 
@@ -365,8 +408,9 @@ func (i *Importer) Import(ctx context.Context, req ImportRequest) error {
 	if (req.Version != ImportProtocol && !multi) ||
 		len(req.Challenge) != importChallengeSize ||
 		len(req.ClientPublicKey) != curve25519.PointSize ||
+		len(req.KEMCiphertext) != mlkem.CiphertextSize768 ||
 		len(req.Nonce) != chacha20poly1305.NonceSizeX ||
-		len(req.Authorization) != ed25519.SignatureSize ||
+		len(req.Authorization) != i.authority.SignatureSize() ||
 		len(req.Ciphertext) == 0 ||
 		validateImportProfiles(req.Profiles) != nil {
 		return errImportRequest
@@ -382,10 +426,10 @@ func (i *Importer) Import(ctx context.Context, req ImportRequest) error {
 	}
 	binding := bind(
 		ImportRoute, s.challenge, s.tokenNonce, s.publicKey,
-		req.ClientPublicKey, i.cfg.KMSKey, req.Profiles,
+		req.ClientPublicKey, s.kemPublic, req.KEMCiphertext,
+		i.cfg.KMSKey, req.Profiles,
 	)
-	if !ed25519.Verify(
-		i.cfg.Authority,
+	if !i.authority.Verify(
 		importAuthorizationDigest(binding, req.Ciphertext),
 		req.Authorization,
 	) {
@@ -461,7 +505,12 @@ func openImportBody(
 		return nil, errImportOpen
 	}
 	defer wipe(shared)
-	key, err := importChannelKey(shared, binding)
+	kemShared, err := s.kemKey.Decapsulate(req.KEMCiphertext)
+	if err != nil {
+		return nil, errImportOpen
+	}
+	defer wipe(kemShared)
+	key, err := importChannelKey(shared, kemShared, binding)
 	if err != nil {
 		return nil, errImportOpen
 	}
@@ -532,13 +581,30 @@ func (i *Importer) Handler() http.Handler {
 			)
 			return
 		}
-		if key, ok := r.TLS.PeerCertificates[0].PublicKey.(ed25519.PublicKey); ok &&
-			key.Equal(i.cfg.Authority) {
+		if isAuthorityCertificate(r.TLS.PeerCertificates[0], i.cfg.Authority) {
 			http.Error(rw, "client certificate refused", http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(rw, r)
 	})
+}
+
+// isAuthorityCertificate reports whether cert carries the authority public
+// key. The raw subjectPublicKey bits are compared as well as an Ed25519
+// PublicKey, because crypto/x509 parses ML-DSA keys only from Go 1.27 and
+// leaves them out of the Ed25519 case.
+func isAuthorityCertificate(cert *x509.Certificate, authority []byte) bool {
+	if key, ok := cert.PublicKey.(ed25519.PublicKey); ok &&
+		bytes.Equal(key, authority) {
+		return true
+	}
+	var spki struct {
+		Algorithm pkix.AlgorithmIdentifier
+		PublicKey asn1.BitString
+	}
+	rest, err := asn1.Unmarshal(cert.RawSubjectPublicKeyInfo, &spki)
+	return err == nil && len(rest) == 0 &&
+		bytes.Equal(spki.PublicKey.RightAlign(), authority)
 }
 
 func (i *Importer) handleChallenge(rw http.ResponseWriter, r *http.Request) {

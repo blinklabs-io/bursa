@@ -50,8 +50,8 @@ func writeCertEnvelope(
 		)
 	}
 	certJSON = append(certJSON, '\n')
-	if err := os.WriteFile(
-		outputFile, certJSON, 0o600,
+	if err := writeOutputFile(
+		outputFile, certJSON,
 	); err != nil {
 		return fmt.Errorf(
 			"failed to write certificate file: %w", err,
@@ -129,7 +129,9 @@ func RunCertStakeRegistration(
 			"failed to read stake vkey file: %w", err,
 		)
 	}
-	stakeVkey, err := parseVerificationKey(stakeVkeyData)
+	stakeVkey, err := parseVerificationKeyOfType(
+		stakeVkeyData, stakeVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to parse stake vkey: %w", err,
@@ -168,13 +170,17 @@ func RunCertStakeRegistration(
 		); err != nil {
 			return err
 		}
-		fmt.Printf(
+		if err := printfStdout(
 			"Stake registration certificate "+
 				"written to %s\n",
 			outputFile,
-		)
+		); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("%s\n", hex.EncodeToString(certBytes))
+		if err := printfStdout("%s\n", hex.EncodeToString(certBytes)); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -201,7 +207,9 @@ func RunCertStakeDeregistration(
 			"failed to read stake vkey file: %w", err,
 		)
 	}
-	stakeVkey, err := parseVerificationKey(stakeVkeyData)
+	stakeVkey, err := parseVerificationKeyOfType(
+		stakeVkeyData, stakeVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to parse stake vkey: %w", err,
@@ -240,13 +248,17 @@ func RunCertStakeDeregistration(
 		); err != nil {
 			return err
 		}
-		fmt.Printf(
+		if err := printfStdout(
 			"Stake deregistration certificate "+
 				"written to %s\n",
 			outputFile,
-		)
+		); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("%s\n", hex.EncodeToString(certBytes))
+		if err := printfStdout("%s\n", hex.EncodeToString(certBytes)); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -269,7 +281,9 @@ func RunCertStakeDelegation(
 			"failed to read stake vkey file: %w", err,
 		)
 	}
-	stakeVkey, err := parseVerificationKey(stakeVkeyData)
+	stakeVkey, err := parseVerificationKeyOfType(
+		stakeVkeyData, stakeVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to parse stake vkey: %w", err,
@@ -311,13 +325,17 @@ func RunCertStakeDelegation(
 		); err != nil {
 			return err
 		}
-		fmt.Printf(
+		if err := printfStdout(
 			"Stake delegation certificate "+
 				"written to %s\n",
 			outputFile,
-		)
+		); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("%s\n", hex.EncodeToString(certBytes))
+		if err := printfStdout("%s\n", hex.EncodeToString(certBytes)); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -392,7 +410,9 @@ func RunCertDRepRegistration(
 			"failed to read DRep vkey file: %w", err,
 		)
 	}
-	drepVkey, err := parseVerificationKey(drepVkeyData)
+	drepVkey, err := parseVerificationKeyOfType(
+		drepVkeyData, drepVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to parse DRep vkey: %w", err,
@@ -434,13 +454,17 @@ func RunCertDRepRegistration(
 		); err != nil {
 			return err
 		}
-		fmt.Printf(
+		if err := printfStdout(
 			"DRep registration certificate "+
 				"written to %s\n",
 			outputFile,
-		)
+		); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("%s\n", hex.EncodeToString(certBytes))
+		if err := printfStdout("%s\n", hex.EncodeToString(certBytes)); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -519,7 +543,9 @@ func RunCertDRepDeregistration(
 			"failed to read DRep vkey file: %w", err,
 		)
 	}
-	drepVkey, err := parseVerificationKey(drepVkeyData)
+	drepVkey, err := parseVerificationKeyOfType(
+		drepVkeyData, drepVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to parse DRep vkey: %w", err,
@@ -553,13 +579,17 @@ func RunCertDRepDeregistration(
 		); err != nil {
 			return err
 		}
-		fmt.Printf(
+		if err := printfStdout(
 			"DRep deregistration certificate "+
 				"written to %s\n",
 			outputFile,
-		)
+		); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("%s\n", hex.EncodeToString(certBytes))
+		if err := printfStdout("%s\n", hex.EncodeToString(certBytes)); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -610,7 +640,9 @@ func RunCertVoteDelegation(
 			"failed to read stake vkey file: %w", err,
 		)
 	}
-	stakeVkey, err := parseVerificationKey(stakeVkeyData)
+	stakeVkey, err := parseVerificationKeyOfType(
+		stakeVkeyData, stakeVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to parse stake vkey: %w", err,
@@ -655,13 +687,17 @@ func RunCertVoteDelegation(
 		); err != nil {
 			return err
 		}
-		fmt.Printf(
+		if err := printfStdout(
 			"Vote delegation certificate "+
 				"written to %s\n",
 			outputFile,
-		)
+		); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("%s\n", hex.EncodeToString(certBytes))
+		if err := printfStdout("%s\n", hex.EncodeToString(certBytes)); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -820,7 +856,9 @@ func RunCertCommitteeHotAuth(
 			"failed to read cold vkey file: %w", err,
 		)
 	}
-	coldVkey, err := parseVerificationKey(coldVkeyData)
+	coldVkey, err := parseVerificationKeyOfType(
+		coldVkeyData, committeeColdVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to parse cold vkey: %w", err,
@@ -834,7 +872,9 @@ func RunCertCommitteeHotAuth(
 			"failed to read hot vkey file: %w", err,
 		)
 	}
-	hotVkey, err := parseVerificationKey(hotVkeyData)
+	hotVkey, err := parseVerificationKeyOfType(
+		hotVkeyData, committeeHotVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to parse hot vkey: %w", err,
@@ -875,13 +915,17 @@ func RunCertCommitteeHotAuth(
 		); err != nil {
 			return err
 		}
-		fmt.Printf(
+		if err := printfStdout(
 			"Committee hot key authorization "+
 				"certificate written to %s\n",
 			outputFile,
-		)
+		); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("%s\n", hex.EncodeToString(certBytes))
+		if err := printfStdout("%s\n", hex.EncodeToString(certBytes)); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -906,7 +950,9 @@ func RunCertCommitteeColdResign(
 			"failed to read cold vkey file: %w", err,
 		)
 	}
-	coldVkey, err := parseVerificationKey(coldVkeyData)
+	coldVkey, err := parseVerificationKeyOfType(
+		coldVkeyData, committeeColdVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to parse cold vkey: %w", err,
@@ -949,13 +995,17 @@ func RunCertCommitteeColdResign(
 		); err != nil {
 			return err
 		}
-		fmt.Printf(
+		if err := printfStdout(
 			"Committee cold key resignation "+
 				"certificate written to %s\n",
 			outputFile,
-		)
+		); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("%s\n", hex.EncodeToString(certBytes))
+		if err := printfStdout("%s\n", hex.EncodeToString(certBytes)); err != nil {
+			return err
+		}
 	}
 
 	return nil

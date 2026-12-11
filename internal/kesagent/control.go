@@ -153,7 +153,7 @@ func (a *Agent) dispatch(ctx context.Context, cmd Command) Reply {
 		}
 		return Reply{Ok: true, Info: a.profileInfo(p)}
 	case CmdDropKey:
-		if err := p.DropKey(cmd.Target); err != nil {
+		if err := p.DropKey(ctx, cmd.Target); err != nil {
 			return Reply{Ok: false, Error: err.Error()}
 		}
 		return Reply{Ok: true, Info: a.profileInfo(p)}

@@ -158,6 +158,10 @@ func (s *PostgresWatermark) initSchema(ctx context.Context) error {
 			counter    TEXT NOT NULL,
 			updated_at BIGINT NOT NULL DEFAULT extract(epoch from now())::bigint
 		)`,
+		// Byte order, so one key's records under a scope prefix are one
+		// range: PruneSlotRecords seeks it.
+		`CREATE INDEX IF NOT EXISTS signer_watermark_record_key_c
+			ON signer_watermark (record_key COLLATE "C")`,
 	}
 	// Replicas starting together on an empty database would otherwise race:
 	// concurrent CREATE TABLE IF NOT EXISTS for one name can fail with a
@@ -319,6 +323,36 @@ func (s *PostgresWatermark) Commit(
 		return fmt.Errorf("watermark commit: %w", err)
 	}
 	return nil
+}
+
+// pgPruneSlotRecordsSQL deletes the slot records PruneSlotRecords names,
+// with the arguments slotPruneArgs builds. The prefix range seeks the
+// C-collation record_key index: the primary key sorts by the database
+// collation, which need not keep a prefix's keys together. Decimal text does
+// not sort numerically, so the slot is compared by length first, then as text
+// of equal length; no cast, so no slot is out of range.
+const pgPruneSlotRecordsSQL = `DELETE FROM signer_watermark
+ WHERE record_key COLLATE "C" >= $1::text COLLATE "C"
+   AND record_key COLLATE "C" < $2::text COLLATE "C"
+   AND left(record_key, $3::int) = $1::text
+   AND substr(record_key, $3::int + 1) ~ '^(0|[1-9][0-9]*)$'
+   AND (length(substr(record_key, $3::int + 1)) < $4::int
+     OR (length(substr(record_key, $3::int + 1)) = $4::int
+       AND substr(record_key, $3::int + 1) COLLATE "C" < $5::text COLLATE "C"))`
+
+// PruneSlotRecords implements SlotPruner.
+func (s *PostgresWatermark) PruneSlotRecords(
+	ctx context.Context,
+	key backend.KeyHash,
+	scopePrefix string,
+	below uint64,
+) (int64, error) {
+	tag, err := s.pool.Exec(ctx, pgPruneSlotRecordsSQL,
+		slotPruneArgs(key, scopePrefix, below)...)
+	if err != nil {
+		return 0, fmt.Errorf("watermark prune slot records: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 func (s *PostgresWatermark) CounterFor(

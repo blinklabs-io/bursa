@@ -299,7 +299,9 @@ func RunKeyRoot(mnemonic, mnemonicFile, password, signingKeyFile string) error {
 		}
 	} else {
 		// Output in bech32 format
-		fmt.Println(rootKey.String())
+		if err := printlnStdout(rootKey.String()); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -350,7 +352,9 @@ func RunKeyAccount(
 		if err != nil {
 			return fmt.Errorf("failed to encode account key: %w", err)
 		}
-		fmt.Println(encoded)
+		if err := printlnStdout(encoded); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -419,7 +423,9 @@ func RunKeyPayment(
 		if err != nil {
 			return fmt.Errorf("failed to encode payment key: %w", err)
 		}
-		fmt.Println(encoded)
+		if err := printlnStdout(encoded); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -488,7 +494,9 @@ func RunKeyStake(
 		if err != nil {
 			return fmt.Errorf("failed to encode stake key: %w", err)
 		}
-		fmt.Println(encoded)
+		if err := printlnStdout(encoded); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -552,7 +560,9 @@ func RunKeyPolicy(
 		if err != nil {
 			return fmt.Errorf("failed to encode policy key: %w", err)
 		}
-		fmt.Println(encoded)
+		if err := printlnStdout(encoded); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -651,7 +661,9 @@ func RunKeyPoolCold(
 		if err != nil {
 			return fmt.Errorf("failed to encode pool cold key: %w", err)
 		}
-		fmt.Println(encoded)
+		if err := printlnStdout(encoded); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -737,7 +749,9 @@ func RunKeyPoolOwner(
 		if !strings.HasPrefix(encoded, "stake_sk1") {
 			return errors.New("failed to encode pool owner key")
 		}
-		fmt.Println(encoded)
+		if err := printlnStdout(encoded); err != nil {
+			return err
+		}
 		return nil
 	}
 
@@ -810,7 +824,9 @@ func RunKeyBLS(signingKeyFile, verificationKeyFile, outputFile string) error {
 		}
 		return nil
 	}
-	fmt.Print(string(data))
+	if err := printStdout(string(data)); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -960,7 +976,9 @@ func RunKeyCalidus(
 				err,
 			)
 		}
-		fmt.Println(encoded)
+		if err := printlnStdout(encoded); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1050,7 +1068,9 @@ func RunKeyDRep(
 		if err != nil {
 			return fmt.Errorf("failed to encode DRep key: %w", err)
 		}
-		fmt.Println(encoded)
+		if err := printlnStdout(encoded); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1124,7 +1144,9 @@ func RunKeyCommitteeCold(
 		if err != nil {
 			return fmt.Errorf("failed to encode committee cold key: %w", err)
 		}
-		fmt.Println(encoded)
+		if err := printlnStdout(encoded); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1194,7 +1216,9 @@ func RunKeyCommitteeHot(
 		if err != nil {
 			return fmt.Errorf("failed to encode committee hot key: %w", err)
 		}
-		fmt.Println(encoded)
+		if err := printlnStdout(encoded); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1276,8 +1300,12 @@ func RunKeyVRF(
 			return fmt.Errorf("failed to encode VRF verification key: %w", err)
 		}
 
-		fmt.Printf("vrf_skey: %s\n", vrfSkEncoded)
-		fmt.Printf("vrf_vkey: %s\n", vrfVkEncoded)
+		var out stdoutWriter
+		out.printf("vrf_skey: %s\n", vrfSkEncoded)
+		out.printf("vrf_vkey: %s\n", vrfVkEncoded)
+		if err := out.result(); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1382,8 +1410,12 @@ func RunKeyKES(
 			return fmt.Errorf("failed to encode KES verification key: %w", err)
 		}
 
-		fmt.Printf("kes_skey: %s\n", kesSkEncoded)
-		fmt.Printf("kes_vkey: %s\n", kesVkEncoded)
+		var out stdoutWriter
+		out.printf("kes_skey: %s\n", kesSkEncoded)
+		out.printf("kes_vkey: %s\n", kesVkEncoded)
+		if err := out.result(); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1427,7 +1459,7 @@ func RunCertOpCert(
 	}
 
 	// Parse KES vkey - expect 32 bytes hex or bech32
-	kesVkey, err := parseVerificationKey(kesVkeyData)
+	kesVkey, err := parseKESVerificationKey(kesVkeyData)
 	if err != nil {
 		return fmt.Errorf("failed to parse KES vkey: %w", err)
 	}
@@ -1468,16 +1500,22 @@ func RunCertOpCert(
     "description": "Operational Certificate",
     "cborHex": "%s"
 }`, cborHex)
-		if err := os.WriteFile(outputFile, []byte(certJSON), 0o600); err != nil {
+		if err := writeOutputFile(outputFile, []byte(certJSON)); err != nil {
 			return fmt.Errorf("failed to write certificate file: %w", err)
 		}
-		fmt.Printf("Operational certificate written to %s\n", outputFile)
+		if err := printfStdout("Operational certificate written to %s\n", outputFile); err != nil {
+			return err
+		}
 	} else {
 		// Output to stdout
-		fmt.Printf("KES vkey:    %x\n", opCert.KesVkey)
-		fmt.Printf("Counter:     %d\n", opCert.IssueNumber)
-		fmt.Printf("KES period:  %d\n", opCert.KesPeriod)
-		fmt.Printf("Signature:   %x\n", opCert.ColdSignature)
+		var out stdoutWriter
+		out.printf("KES vkey:    %x\n", opCert.KesVkey)
+		out.printf("Counter:     %d\n", opCert.IssueNumber)
+		out.printf("KES period:  %d\n", opCert.KesPeriod)
+		out.printf("Signature:   %x\n", opCert.ColdSignature)
+		if err := out.result(); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1523,16 +1561,7 @@ func resolvePoolOwners(
 				err,
 			)
 		}
-		var env keyEnvelope
-		if err := json.Unmarshal(data, &env); err != nil ||
-			env.Type != stakeVkeyEnvelopeType {
-			return nil, fmt.Errorf(
-				"owner stake vkey %s: expected a %s key envelope",
-				file,
-				stakeVkeyEnvelopeType,
-			)
-		}
-		vkey, err := parseVerificationKey(data)
+		vkey, err := parseVerificationKeyOfType(data, stakeVkeyTypes...)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"failed to parse owner stake vkey %s: %w",
@@ -1672,7 +1701,9 @@ func RunCertPoolRegistration(
 			err,
 		)
 	}
-	coldVkey, err := parseVerificationKey(coldVkeyData)
+	coldVkey, err := parseVerificationKeyOfType(
+		coldVkeyData, poolColdVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf("failed to parse cold vkey: %w", err)
 	}
@@ -1774,27 +1805,32 @@ func RunCertPoolRegistration(
 				"}",
 			cborHex,
 		)
-		if err := os.WriteFile(
+		if err := writeOutputFile(
 			outputFile,
 			[]byte(certJSON),
-			0o600,
 		); err != nil {
 			return fmt.Errorf(
 				"failed to write certificate file: %w",
 				err,
 			)
 		}
-		fmt.Printf(
+		if err := printfStdout(
 			"Pool registration certificate written to %s\n",
 			outputFile,
-		)
+		); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("Pool ID:     %s\n", poolKeyHash.String())
-		fmt.Printf("VRF hash:    %s\n", vrfKeyHash.String())
-		fmt.Printf("Pledge:      %d\n", pledge)
-		fmt.Printf("Cost:        %d\n", cost)
-		fmt.Printf("Margin:      %d/%d\n", marginNum, marginDenom)
-		fmt.Printf("CBOR hex:    %s\n", cborHex)
+		var out stdoutWriter
+		out.printf("Pool ID:     %s\n", poolKeyHash.String())
+		out.printf("VRF hash:    %s\n", vrfKeyHash.String())
+		out.printf("Pledge:      %d\n", pledge)
+		out.printf("Cost:        %d\n", cost)
+		out.printf("Margin:      %d/%d\n", marginNum, marginDenom)
+		out.printf("CBOR hex:    %s\n", cborHex)
+		if err := out.result(); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1813,7 +1849,9 @@ func RunCertPoolRetirement(
 			err,
 		)
 	}
-	coldVkey, err := parseVerificationKey(coldVkeyData)
+	coldVkey, err := parseVerificationKeyOfType(
+		coldVkeyData, poolColdVkeyTypes...,
+	)
 	if err != nil {
 		return fmt.Errorf("failed to parse cold vkey: %w", err)
 	}
@@ -1846,24 +1884,29 @@ func RunCertPoolRetirement(
 				"}",
 			cborHex,
 		)
-		if err := os.WriteFile(
+		if err := writeOutputFile(
 			outputFile,
 			[]byte(certJSON),
-			0o600,
 		); err != nil {
 			return fmt.Errorf(
 				"failed to write certificate file: %w",
 				err,
 			)
 		}
-		fmt.Printf(
+		if err := printfStdout(
 			"Pool retirement certificate written to %s\n",
 			outputFile,
-		)
+		); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("Pool ID:  %s\n", poolKeyHash.String())
-		fmt.Printf("Epoch:    %d\n", epoch)
-		fmt.Printf("CBOR hex: %s\n", cborHex)
+		var out stdoutWriter
+		out.printf("Pool ID:  %s\n", poolKeyHash.String())
+		out.printf("Epoch:    %d\n", epoch)
+		out.printf("CBOR hex: %s\n", cborHex)
+		if err := out.result(); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -1979,6 +2022,68 @@ type keyEnvelope struct {
 	Description string `json:"description"`
 	CborHex     string `json:"cborHex"`
 }
+
+// parseVerificationKeyOfType is parseVerificationKey for a command that
+// needs a key of one role. The input must be a text envelope carrying one of
+// the accepted types, so a signing key, another role's key, or untyped hex or
+// bech32 input is rejected.
+func parseVerificationKeyOfType(
+	data []byte,
+	accepted ...string,
+) ([]byte, error) {
+	var env keyEnvelope
+	if err := json.Unmarshal(data, &env); err != nil || env.CborHex == "" {
+		return nil, fmt.Errorf(
+			"verification key must be a key envelope of type %s",
+			strings.Join(accepted, " or "),
+		)
+	}
+	if !slices.Contains(accepted, env.Type) {
+		return nil, fmt.Errorf(
+			"key envelope has type %q: expected %s",
+			env.Type,
+			strings.Join(accepted, " or "),
+		)
+	}
+	return parseVerificationKey(data)
+}
+
+// parseKESVerificationKey accepts a KES key envelope, or the bech32 and hex
+// forms documented for --kes-vkey.
+func parseKESVerificationKey(data []byte) ([]byte, error) {
+	var env keyEnvelope
+	if err := json.Unmarshal(data, &env); err == nil && env.CborHex != "" {
+		return parseVerificationKeyOfType(data, kesVkeyTypes...)
+	}
+	return parseVerificationKey(data)
+}
+
+// Envelope types accepted for each verification key role, covering both the
+// cardano-cli and the Shelley-suffixed names.
+var (
+	paymentVkeyTypes = []string{"PaymentVerificationKeyShelley_ed25519"}
+	stakeVkeyTypes   = []string{stakeVkeyEnvelopeType}
+	drepVkeyTypes    = []string{
+		"DRepVerificationKey_ed25519",
+		"DRepVerificationKeyShelley_ed25519",
+	}
+	committeeColdVkeyTypes = []string{
+		"ConstitutionalCommitteeColdVerificationKey_ed25519",
+		"CommitteeColdVerificationKeyShelley_ed25519",
+	}
+	committeeHotVkeyTypes = []string{
+		"ConstitutionalCommitteeHotVerificationKey_ed25519",
+		"CommitteeHotVerificationKeyShelley_ed25519",
+	}
+	poolColdVkeyTypes = []string{
+		"StakePoolVerificationKey_ed25519",
+		"StakePoolVerificationKeyShelley_ed25519",
+	}
+	kesVkeyTypes = []string{
+		"KesVerificationKey_ed25519_kes_2^6",
+		"KESVerificationKey_PraosV2",
+	}
+)
 
 // parseVerificationKey parses a verification key from various formats
 func parseVerificationKey(data []byte) ([]byte, error) {
@@ -2554,7 +2659,9 @@ func RunAddressBuild(paymentKey, stakeKey, network, addrType string) error {
 		if err != nil {
 			return fmt.Errorf("failed to create address: %w", err)
 		}
-		fmt.Println(addr.String())
+		if err := printlnStdout(addr.String()); err != nil {
+			return err
+		}
 		return nil
 
 	case "enterprise":
@@ -2574,7 +2681,9 @@ func RunAddressBuild(paymentKey, stakeKey, network, addrType string) error {
 		if err != nil {
 			return fmt.Errorf("failed to create address: %w", err)
 		}
-		fmt.Println(addr.String())
+		if err := printlnStdout(addr.String()); err != nil {
+			return err
+		}
 		return nil
 
 	case "reward":
@@ -2594,7 +2703,9 @@ func RunAddressBuild(paymentKey, stakeKey, network, addrType string) error {
 		if err != nil {
 			return fmt.Errorf("failed to create address: %w", err)
 		}
-		fmt.Println(addr.String())
+		if err := printlnStdout(addr.String()); err != nil {
+			return err
+		}
 		return nil
 
 	default:
@@ -2624,7 +2735,9 @@ func RunAddressEnterprise(paymentKey, paymentKeyFile, network string) error {
 		if err != nil {
 			return fmt.Errorf("failed to read payment key file: %w", err)
 		}
-		paymentKeyBytes, err := parseVerificationKey(data)
+		paymentKeyBytes, err := parseVerificationKeyOfType(
+			data, paymentVkeyTypes...,
+		)
 		if err != nil {
 			return fmt.Errorf("invalid payment key file: %w", err)
 		}
@@ -2646,7 +2759,9 @@ func RunAddressEnterprise(paymentKey, paymentKeyFile, network string) error {
 		return fmt.Errorf("failed to create enterprise address: %w", err)
 	}
 
-	fmt.Println(addr.String())
+	if err := printlnStdout(addr.String()); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -2658,12 +2773,16 @@ func RunAddressInfo(addressStr string) error {
 	}
 
 	// Print address
-	fmt.Printf("Address: %s\n", addressStr)
+	if err := printfStdout("Address: %s\n", addressStr); err != nil {
+		return err
+	}
 
 	// Determine and print address type
 	addrType := addr.Type()
 	typeName, typeDesc := getAddressTypeInfo(addrType)
-	fmt.Printf("Type:    %s (%s)\n", typeName, typeDesc)
+	if err := printfStdout("Type:    %s (%s)\n", typeName, typeDesc); err != nil {
+		return err
+	}
 
 	// Print network (skip for Byron which handles it differently)
 	if addrType != lcommon.AddressTypeByron {
@@ -2671,7 +2790,9 @@ func RunAddressInfo(addressStr string) error {
 		if addr.NetworkId() == lcommon.AddressNetworkTestnet {
 			networkName = "testnet"
 		}
-		fmt.Printf("Network: %s\n", networkName)
+		if err := printfStdout("Network: %s\n", networkName); err != nil {
+			return err
+		}
 	}
 
 	// Print credentials based on address type
@@ -2726,9 +2847,13 @@ func printAddressCredentials(addr *lcommon.Address, addrType uint8) error {
 		if err != nil {
 			return fmt.Errorf("failed to format payment credential: %w", err)
 		}
-		fmt.Printf("\nPayment Credential (%s):\n", credType)
-		fmt.Printf("  Bech32: %s\n", bech32Str)
-		fmt.Printf("  Hex:    %s\n", hexStr)
+		var out stdoutWriter
+		out.printf("\nPayment Credential (%s):\n", credType)
+		out.printf("  Bech32: %s\n", bech32Str)
+		out.printf("  Hex:    %s\n", hexStr)
+		if err := out.result(); err != nil {
+			return err
+		}
 	}
 
 	// Print stake credential
@@ -2745,15 +2870,23 @@ func printAddressCredentials(addr *lcommon.Address, addrType uint8) error {
 		if err != nil {
 			return fmt.Errorf("failed to format stake credential: %w", err)
 		}
-		fmt.Printf("\nStake Credential (%s):\n", credType)
-		fmt.Printf("  Bech32: %s\n", bech32Str)
-		fmt.Printf("  Hex:    %s\n", hexStr)
+		var out stdoutWriter
+		out.printf("\nStake Credential (%s):\n", credType)
+		out.printf("  Bech32: %s\n", bech32Str)
+		out.printf("  Hex:    %s\n", hexStr)
+		if err := out.result(); err != nil {
+			return err
+		}
 	}
 
 	// Print pointer for pointer addresses
 	if isPointer {
-		fmt.Printf("\nStake Pointer:\n")
-		fmt.Printf("  (pointer details not yet implemented)\n")
+		var out stdoutWriter
+		out.printf("\nStake Pointer:\n")
+		out.printf("  (pointer details not yet implemented)\n")
+		if err := out.result(); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -2761,17 +2894,27 @@ func printAddressCredentials(addr *lcommon.Address, addrType uint8) error {
 
 // printByronAddress prints Byron address details
 func printByronAddress(addr *lcommon.Address) error {
-	fmt.Printf("\nByron Address Details:\n")
+	if err := printfStdout("\nByron Address Details:\n"); err != nil {
+		return err
+	}
 	byronType := addr.ByronType()
 	switch byronType {
 	case lcommon.ByronAddressTypePubkey:
-		fmt.Printf("  Type: Public Key\n")
+		if err := printfStdout("  Type: Public Key\n"); err != nil {
+			return err
+		}
 	case lcommon.ByronAddressTypeScript:
-		fmt.Printf("  Type: Script\n")
+		if err := printfStdout("  Type: Script\n"); err != nil {
+			return err
+		}
 	case lcommon.ByronAddressTypeRedeem:
-		fmt.Printf("  Type: Redeem\n")
+		if err := printfStdout("  Type: Redeem\n"); err != nil {
+			return err
+		}
 	default:
-		fmt.Printf("  Type: Unknown (%d)\n", byronType)
+		if err := printfStdout("  Type: Unknown (%d)\n", byronType); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -3000,7 +3143,9 @@ func RunHashMetadata(filePath, metadataType string) error {
 		"type", metadataType,
 		"hash", hashHex)
 
-	fmt.Printf("%s\n", hashHex)
+	if err := printfStdout("%s\n", hashHex); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -3127,7 +3272,7 @@ func RunHashAnchorData(
 
 	// Output the hash
 	if outFile != "" {
-		err := os.WriteFile(outFile, []byte(hashHex+"\n"), 0o600)
+		err := writeOutputFile(outFile, []byte(hashHex+"\n"))
 		if err != nil {
 			return fmt.Errorf("failed to write hash to file: %w", err)
 		}
@@ -3139,7 +3284,9 @@ func RunHashAnchorData(
 		logger.Info("Anchor data hash generated",
 			"source", source,
 			"hash", hashHex)
-		fmt.Printf("%s\n", hashHex)
+		if err := printfStdout("%s\n", hashHex); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -3162,7 +3309,7 @@ func writeWalletOutput(path string, data []byte) error {
 	if strings.HasSuffix(path, ".skey") || filepath.Base(path) == "seed.txt" {
 		return bursa.WriteSecretKeyFile(path, data)
 	}
-	return os.WriteFile(path, data, 0o600)
+	return writeOutputFile(path, data)
 }
 
 type walletOutputFile struct {

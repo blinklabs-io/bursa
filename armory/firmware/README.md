@@ -110,6 +110,10 @@ no unfiltered `/sign`. The single-scope images build as before.
   cold key block or the ownership record: its `/wipe/device` leaves them on the
   chip, and it imports into an object another scope owns. Wipe with this image's
   wipe image first.
+- Do not flash an older image over a device that holds an ML-DSA-65 host key.
+  The host key list is then a 7856-byte object of versioned slots, which an
+  older image cannot read: it refuses signing and authenticated provisioning
+  until the device is wiped. A list of Ed25519 keys keeps the earlier format.
 - A device that ran a testnet image keeps its profiles and host key. A
   testnet key does not act device-wide on the multi image and the device's
   last key cannot be revoked, so adding mainnet scopes takes a device wipe.

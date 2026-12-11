@@ -18,8 +18,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -29,6 +32,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -316,7 +320,7 @@ func TestImportRequestsAttestationOfChallengeAndChannelKey(t *testing.T) {
 	h.tokens.mu.Unlock()
 	want := []string{
 		hex.EncodeToString(ch.Challenge),
-		hex.EncodeToString(tokenNonceOf(ch.PublicKey)),
+		hex.EncodeToString(tokenNonceOf(ch.PublicKey, ch.KEMPublicKey)),
 	}
 	if audience != importAudience || len(nonces) != 2 ||
 		nonces[0] != want[0] || nonces[1] != want[1] {
@@ -373,6 +377,37 @@ func TestImportRefusesTamperedRequest(t *testing.T) {
 			},
 		},
 		{
+			name: "KEM ciphertext",
+			want: errImportAuthorization,
+			mutate: func(_ *importHarness, _ ImportChallenge, r *ImportRequest) {
+				r.KEMCiphertext[0] ^= 1
+			},
+		},
+		{
+			// The authority signed the tampered encapsulation, so only the
+			// ML-KEM shared secret feeding the AEAD key can refuse it.
+			name: "KEM ciphertext authorized again",
+			want: errImportOpen,
+			mutate: func(h *importHarness, ch ImportChallenge, r *ImportRequest) {
+				r.KEMCiphertext[0] ^= 1
+				reauthorize(h, ch, r)
+			},
+		},
+		{
+			name: "missing KEM ciphertext",
+			want: errImportRequest,
+			mutate: func(_ *importHarness, _ ImportChallenge, r *ImportRequest) {
+				r.KEMCiphertext = nil
+			},
+		},
+		{
+			name: "short KEM ciphertext",
+			want: errImportRequest,
+			mutate: func(_ *importHarness, _ ImportChallenge, r *ImportRequest) {
+				r.KEMCiphertext = r.KEMCiphertext[:mlkem.CiphertextSize768-1]
+			},
+		},
+		{
 			name: "profile list",
 			want: errImportAuthorization,
 			mutate: func(_ *importHarness, _ ImportChallenge, r *ImportRequest) {
@@ -402,8 +437,9 @@ func TestImportRefusesTamperedRequest(t *testing.T) {
 // reauthorize signs the request as it now stands under its binding.
 func reauthorize(h *importHarness, ch ImportChallenge, r *ImportRequest) {
 	binding := importBinding(
-		ImportRoute, ch.Challenge, tokenNonceOf(ch.PublicKey), ch.PublicKey,
-		r.ClientPublicKey, testKMSKey, r.Profiles,
+		ImportRoute, ch.Challenge, tokenNonceOf(ch.PublicKey, ch.KEMPublicKey),
+		ch.PublicKey, r.ClientPublicKey, ch.KEMPublicKey, r.KEMCiphertext,
+		testKMSKey, r.Profiles,
 	)
 	r.Authorization = ed25519.Sign(
 		h.authority, importAuthorizationDigest(binding, r.Ciphertext),
@@ -468,8 +504,9 @@ func TestImportRefusesReplayedChallenge(t *testing.T) {
 			t.Fatalf("challenge after import: %v", err)
 		}
 		err := h.importer.Import(t.Context(), h.request(ImportChallenge{
-			Challenge: bytes.Repeat([]byte{1}, importChallengeSize),
-			PublicKey: bytes.Repeat([]byte{9}, curve25519.PointSize),
+			Challenge:    bytes.Repeat([]byte{1}, importChallengeSize),
+			PublicKey:    bytes.Repeat([]byte{9}, curve25519.PointSize),
+			KEMPublicKey: unrelatedKEMKey(t),
 		}))
 		if !errors.Is(err, errImportDone) {
 			t.Fatalf("import after import: %v", err)
@@ -521,6 +558,19 @@ func sealRaw(
 	body []byte,
 ) ImportRequest {
 	t.Helper()
+	return sealRawWith(t, h, ch, names, body, importChannelKey)
+}
+
+// sealRawWith is sealRaw with the channel key derivation chosen by the caller.
+func sealRawWith(
+	t *testing.T,
+	h *importHarness,
+	ch ImportChallenge,
+	names []string,
+	body []byte,
+	derive func(shared, kemShared, binding []byte) ([]byte, error),
+) ImportRequest {
+	t.Helper()
 	clientSeed := make([]byte, curve25519.ScalarSize)
 	if _, err := rand.Read(clientSeed); err != nil {
 		t.Fatal(err)
@@ -533,11 +583,17 @@ func sealRaw(
 	if err != nil {
 		t.Fatal(err)
 	}
+	kemKey, err := mlkem.NewEncapsulationKey768(ch.KEMPublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kemShared, kemCiphertext := kemKey.Encapsulate()
 	binding := importBinding(
-		ImportRoute, ch.Challenge, tokenNonceOf(ch.PublicKey), ch.PublicKey,
-		clientKey, testKMSKey, names,
+		ImportRoute, ch.Challenge, tokenNonceOf(ch.PublicKey, ch.KEMPublicKey),
+		ch.PublicKey, clientKey, ch.KEMPublicKey, kemCiphertext,
+		testKMSKey, names,
 	)
-	key, err := importChannelKey(shared, binding)
+	key, err := derive(shared, kemShared, binding)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,6 +611,7 @@ func sealRaw(
 		Challenge:       ch.Challenge,
 		Profiles:        names,
 		ClientPublicKey: clientKey,
+		KEMCiphertext:   kemCiphertext,
 		Nonce:           nonce,
 		Ciphertext:      ciphertext,
 		Authorization: ed25519.Sign(
@@ -1023,7 +1080,7 @@ func TestBuildImportRequestVerifiesTheAttestation(t *testing.T) {
 	ch := h.challenge()
 	otherPub, _ := curve25519.X25519(bytes.Repeat([]byte{3}, 32), curve25519.Basepoint)
 	chNonce := hex.EncodeToString(ch.Challenge)
-	keyNonce := hex.EncodeToString(tokenNonceOf(ch.PublicKey))
+	keyNonce := hex.EncodeToString(tokenNonceOf(ch.PublicKey, ch.KEMPublicKey))
 	tests := []struct {
 		name    string
 		nonces  []string
@@ -1033,7 +1090,7 @@ func TestBuildImportRequestVerifiesTheAttestation(t *testing.T) {
 		{name: "valid", nonces: []string{chNonce, keyNonce}},
 		{
 			name:    "nonce of another public key",
-			nonces:  []string{chNonce, hex.EncodeToString(tokenNonceOf(otherPub))},
+			nonces:  []string{chNonce, hex.EncodeToString(tokenNonceOf(otherPub, ch.KEMPublicKey))},
 			wantErr: "channel key",
 		},
 		{
@@ -1220,4 +1277,113 @@ func TestImportClientRefusesAuthorityAsTLSIdentity(t *testing.T) {
 	if _, err := newImportClient("http://workload.example", other, cfg); err == nil {
 		t.Fatal("plain http accepted")
 	}
+}
+
+func TestImportChallengeCarriesKEMKey(t *testing.T) {
+	t.Parallel()
+	h := newImportHarness(t)
+	ch := h.challenge()
+	if len(ch.KEMPublicKey) != mlkem.EncapsulationKeySize768 {
+		t.Fatalf("KEM key has %d bytes", len(ch.KEMPublicKey))
+	}
+	if other := h.challenge(); bytes.Equal(ch.KEMPublicKey, other.KEMPublicKey) {
+		t.Fatal("two challenges share a KEM key")
+	}
+}
+
+// The attestation nonce must change with the ML-KEM key, not only the X25519
+// key, so a token for one KEM key does not vouch for another.
+func TestImportNonceBindsKEMKey(t *testing.T) {
+	t.Parallel()
+	h := newImportHarness(t)
+	ch := h.challenge()
+	other := h.challenge()
+	if bytes.Equal(
+		tokenNonceOf(ch.PublicKey, ch.KEMPublicKey),
+		tokenNonceOf(ch.PublicKey, other.KEMPublicKey),
+	) {
+		t.Fatal("nonce does not cover the KEM key")
+	}
+	if bytes.Equal(
+		tokenNonceOf(ch.PublicKey, ch.KEMPublicKey),
+		tokenNonceOf(ch.PublicKey, nil),
+	) {
+		t.Fatal("nonce ignores a missing KEM key")
+	}
+}
+
+func TestVerifyImportChallengeBindsKEMKey(t *testing.T) {
+	t.Parallel()
+	f := newTokenFixture(t)
+	verifier := f.verifier(t)
+	h := newImportHarness(t)
+	ch := h.challenge()
+	other := h.challenge()
+	tok := f.token(t, []string{
+		hex.EncodeToString(ch.Challenge),
+		hex.EncodeToString(tokenNonceOf(ch.PublicKey, ch.KEMPublicKey)),
+	}, nil)
+	ch.Attestation = tok
+	if err := VerifyImportChallenge(t.Context(), verifier, ch); err != nil {
+		t.Fatalf("valid challenge refused: %v", err)
+	}
+	swapped := ch
+	swapped.KEMPublicKey = other.KEMPublicKey
+	err := VerifyImportChallenge(t.Context(), verifier, swapped)
+	if err == nil || !strings.Contains(err.Error(), "channel key") {
+		t.Fatalf("swapped KEM key accepted: %v", err)
+	}
+	missing := ch
+	missing.KEMPublicKey = nil
+	err = VerifyImportChallenge(t.Context(), verifier, missing)
+	if err == nil || !strings.Contains(err.Error(), "malformed") {
+		t.Fatalf("missing KEM key accepted: %v", err)
+	}
+}
+
+func TestBuildImportRequestRefusesInvalidKEMKey(t *testing.T) {
+	t.Parallel()
+	h := newImportHarness(t)
+	ch := h.challenge()
+	ch.KEMPublicKey = make([]byte, mlkem.EncapsulationKeySize768-1)
+	if _, err := buildImportRequest(ImportRoute, ch, h.params()); err == nil {
+		t.Fatal("short KEM key accepted")
+	}
+}
+
+// unrelatedKEMKey is a valid ML-KEM-768 encapsulation key for challenges the
+// workload never issued.
+func unrelatedKEMKey(t *testing.T) []byte {
+	t.Helper()
+	dk, err := mlkem.GenerateKey768()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dk.EncapsulationKey().Bytes()
+}
+
+// A request sealed to the X25519 secret alone, with a valid binding, ML-KEM
+// ciphertext and authorization, must not open: the channel key has to depend
+// on the ML-KEM secret too.
+func TestImportRefusesKeyDerivedWithoutKEMSecret(t *testing.T) {
+	t.Parallel()
+	h := newImportHarness(t)
+	ch := h.challenge()
+	body := append(bytes.Clone(h.seed), h.vkey...)
+	counters, err := json.Marshal(h.profiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = append(body, counters...)
+	names := []string{profileMainnet, profilePreview}
+	slices.Sort(names)
+	x25519Only := func(shared, _, binding []byte) ([]byte, error) {
+		return hkdf.Key(
+			sha256.New, shared, binding, importKDFDomain,
+			chacha20poly1305.KeySize,
+		)
+	}
+	h.requireRefused(
+		sealRawWith(t, h, ch, names, body, x25519Only), errImportOpen,
+	)
 }

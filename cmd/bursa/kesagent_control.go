@@ -242,7 +242,7 @@ func writeAttestationFile(
 ) error {
 	if att == nil {
 		return errors.New(
-			"the agent returned no attestation: it has no attestation key (sign mode with an attested TLS listener)",
+			"the agent returned no attestation: it has no attestation key (sign mode with an attested TLS listener or a staged_key_attestation_key_file)",
 		)
 	}
 	data, err := json.MarshalIndent(att, "", "    ")

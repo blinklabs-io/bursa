@@ -22,10 +22,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 
 	"filippo.io/age"
 	"github.com/blinklabs-io/bursa"
+	"github.com/blinklabs-io/bursa/internal/config"
 	"github.com/blinklabs-io/bursa/internal/kesagent/securemem"
 	"github.com/blinklabs-io/gouroboros/kes"
 )
@@ -62,6 +64,10 @@ type KeyStore interface {
 		pool, network string,
 		kesVKey, opcert []byte,
 	) (uint64, error)
+	// Drop deletes the profile's installed record when installed is set and
+	// its staged record when staged is set, in one step. A record that is
+	// not there is not an error.
+	Drop(ctx context.Context, pool, network string, installed, staged bool) error
 }
 
 // SealedKey is one stored KES key: its verification key, the KES period
@@ -87,19 +93,41 @@ type KeySealer struct {
 	identities []age.Identity
 }
 
-// NewKeySealer parses age recipients (age1... strings) and the identity file
+// NewKeySealer parses age recipients and the identity file
 // at identityFile. Both are required: the recipients seal staged keys, the
-// identities open installed ones.
-func NewKeySealer(recipients []string, identityFile string) (*KeySealer, error) {
+// identities open installed ones. With requirePostQuantum it refuses any
+// recipient that is not a post-quantum hybrid one.
+func NewKeySealer(
+	recipients []string,
+	identityFile string,
+	requirePostQuantum bool,
+	logger *slog.Logger,
+) (*KeySealer, error) {
 	if len(recipients) == 0 {
 		return nil, errors.New("kesagent: at least one age recipient is required")
 	}
 	if identityFile == "" {
 		return nil, errors.New("kesagent: an age identity file is required")
 	}
+	// Checked before parsing: age.ParseRecipients rejects SSH recipients as
+	// an unknown type, which would hide which setting refused them.
+	if requirePostQuantum {
+		if err := config.RequirePostQuantumAgeRecipients(recipients); err != nil {
+			return nil, fmt.Errorf("kesagent: %w", err)
+		}
+	}
 	rs, err := age.ParseRecipients(strings.NewReader(strings.Join(recipients, "\n")))
 	if err != nil {
 		return nil, fmt.Errorf("kesagent: parse age recipients: %w", err)
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	for _, r := range config.ClassicalAgeRecipients(recipients) {
+		logger.Warn(
+			"kesagent: age recipient is not a post-quantum hybrid (age1pq1) recipient: staged KES keys sealed to it may be decrypted later by a quantum adversary",
+			"recipient", r,
+		)
 	}
 	// Read as a secret key file: anyone who can read it can open the stored
 	// keys, so group or other access is refused as for other key files.

@@ -75,7 +75,9 @@ kes_agent:
   # guard_file above. With "postgres", comment out guard_file above (setting
   # both is refused, here and in each profile); the DSN is read
   # from the variable dsn_env names, and a non-loopback host requires
-  # sslmode=verify-full. YAML only.
+  # sslmode=verify-full. With "sqlite" (one agent on one host, no database
+  # server) set path instead of dsn_env, and comment out guard_file the same
+  # way. YAML only.
   # store:
   #   type: "postgres"
   #   dsn_env: "KESAGENT_PG_DSN"
@@ -85,10 +87,25 @@ kes_agent:
   #   # both or neither. Anything holding the identity can read the stored key,
   #   # and so can database backups. The key is not re-sealed as it evolves, so
   #   # the stored copy has no KES forward security. The identity file must not
-  #   # be readable by group or other users.
-  #   age_recipients: ["age1..."]
+  #   # be readable by group or other users. A recipient that is not
+  #   # post-quantum hybrid (age1pq1...) only logs a warning; to refuse it,
+  #   # set require_post_quantum: true in the top-level age section below.
+  #   age_recipients: ["age1pq1..."]
   #   age_identity_file: "/etc/bursa/kes-agent-age.txt"
   #   key_poll_interval: "10s"  # how often to look for a newly installed key
+  #
+  # Single-host alternative: a SQLite file holding the guard and, with the age
+  # settings above, the sealed KES key, so a restart keeps the key. The file
+  # is the guard and the key: keep it on durable storage readable by this
+  # user only (group/other access is refused), and never copy it to start a
+  # second agent on another host, since two hosts with separate copies could
+  # each sign a different header for one slot. The stored key has no KES
+  # forward security, as above.
+  # store:
+  #   type: "sqlite"
+  #   path: "/var/lib/bursa/kes-agent/agent.db"
+  #   age_recipients: ["age1pq1..."]
+  #   age_identity_file: "/etc/bursa/kes-agent-age.txt"
 
   # Several pools, on one network or several, can be served by one agent in
   # sign mode. profiles replaces the single-pool settings above
@@ -120,6 +137,17 @@ kes_agent:
   #     max_clock_skew: "5s"         # default 5s
   #     guard_file: "/var/lib/bursa/kes-agent/preprod-pool.json"
 
+  # Optional ML-DSA-65 key (64 hex characters, the FIPS 204 seed) that signs
+  # staged-key attestations. Sign mode only; it needs no attested listener and,
+  # when one is configured, replaces its TLS key as the attestation identity.
+  # The file must be private to the agent's user; group or other access is
+  # refused.
+  # staged_key_attestation_key_file: "/run/secrets/kes-agent/attest.key"
+  # Refuse to start in sign mode without the key file above, rather than
+  # attesting with the classical TLS key (default false). Sign mode only: the
+  # agent refuses to start with it set in serve-key mode.
+  # require_staged_key_attestation_key: false   # env: KESAGENT_REQUIRE_STAGED_KEY_ATTESTATION_KEY
+
   # Optional remote sign service for Dingo. This is available only in sign
   # mode. With several profiles, each session selects one profile when it is
   # admitted and signs only for that profile. TLS 1.3 is used by default.
@@ -131,6 +159,11 @@ kes_agent:
   # Plain TCP cannot establish a signing identity and therefore cannot admit a
   # signing session.
   # attested_plaintext: false
+  # Offer only the hybrid X25519MLKEM768 key exchange and refuse a client
+  # without it. Needs attested_listen_address and the TLS certificate and key,
+  # is refused with attested_plaintext, and a TLS-terminating proxy in front
+  # breaks it.
+  # attested_require_hybrid_tls: false   # env: KESAGENT_ATTESTED_REQUIRE_HYBRID_TLS
   # Client certificates that may open a signing session for this profile.
   # Needs attested_client_ca_file and no attested_plaintext. With profiles, set
   # sign_client_spki_sha256 in each profile instead.
@@ -151,6 +184,11 @@ kes_agent:
   # Without platform evidence: attestation_provider: "none" (no
   # attester_address). A client may pin the server certificate public key; the
   # agent logs its SHA-256 SPKI fingerprint at startup as server_spki_sha256.
+
+# Refuse any kes_agent.store.age_recipients entry that is not a post-quantum
+# hybrid (age1pq1...) recipient: the agent then fails at startup.
+# age:
+#   require_post_quantum: true      # env: AGE_REQUIRE_POST_QUANTUM
 
 # Optional Prometheus metrics endpoint on a dedicated listener, which also
 # serves /healthz and /readyz (`bursa kes-agent ready` queries /readyz for an

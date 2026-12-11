@@ -46,8 +46,17 @@ func (s *session) readLog(
 		}
 
 		req.Challenge = ch.Challenge
-		req.HostKey = s.hostKey.Public().(ed25519.PublicKey)
-		req.HostSignature = ed25519.Sign(s.hostKey, device.SignLogBinding(req))
+		if req.HostKey, err = device.HostPublicKey(s.hostKey); err != nil {
+			return device.SignLogResponse{}, err
+		}
+
+		req.HostSignature, err = device.SignHost(
+			s.hostKey,
+			device.SignLogBinding(req),
+		)
+		if err != nil {
+			return device.SignLogResponse{}, err
+		}
 	}
 
 	var resp device.SignLogResponse

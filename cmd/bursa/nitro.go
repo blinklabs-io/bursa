@@ -20,6 +20,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +31,7 @@ import (
 	"github.com/blinklabs-io/bursa/internal/kesagent"
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	"github.com/blinklabs-io/bursa/internal/signer/nitro"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
 )
@@ -45,6 +48,8 @@ func nitroCommand() *cobra.Command {
 func nitroEnclaveCommand() *cobra.Command {
 	var signerPort, kmsProxyPort uint32
 	var serverCertFile, serverKeyFile, clientCAFile, provisionAuthorityFile, signerAuthorityFile string
+	var requireHybridTLS bool
+	var profiles []string
 	command := &cobra.Command{
 		Use:   "enclave",
 		Short: "Run the measured pool-cold signing workload",
@@ -53,6 +58,7 @@ func nitroEnclaveCommand() *cobra.Command {
 				provisionAuthorityFile,
 				"provisioning authority public key",
 				ed25519.PublicKeySize,
+				mldsa65.PublicKeySize,
 			)
 			if err != nil {
 				return err
@@ -61,6 +67,7 @@ func nitroEnclaveCommand() *cobra.Command {
 				signerAuthorityFile,
 				"signer authority public key",
 				ed25519.PublicKeySize,
+				mldsa65.PublicKeySize,
 			)
 			if err != nil {
 				return err
@@ -72,9 +79,10 @@ func nitroEnclaveCommand() *cobra.Command {
 			}
 			serverOptions, err := nitro.RPCServerOptions(
 				nitro.RPCServerTLSConfig{
-					CertificateFile: serverCertFile,
-					KeyFile:         serverKeyFile,
-					ClientCAFile:    clientCAFile,
+					CertificateFile:  serverCertFile,
+					KeyFile:          serverKeyFile,
+					ClientCAFile:     clientCAFile,
+					RequireHybridTLS: requireHybridTLS,
 				},
 			)
 			if err != nil {
@@ -98,8 +106,9 @@ func nitroEnclaveCommand() *cobra.Command {
 				nitro.NewAWSKMSFactory(
 					nitro.NewKMSProxyHTTPClient(kmsProxyPort),
 				),
-				ed25519.PublicKey(provisionAuthority),
-				ed25519.PublicKey(signerAuthority),
+				provisionAuthority,
+				signerAuthority,
+				profiles...,
 			)
 			if err != nil {
 				return err
@@ -133,9 +142,13 @@ func nitroEnclaveCommand() *cobra.Command {
 	command.Flags().
 		StringVar(&clientCAFile, "client-ca-file", "", "CA PEM authorized to issue proxy client certificates")
 	command.Flags().
-		StringVar(&provisionAuthorityFile, "provision-authority-file", "", "hex Ed25519 public key authorized to approve provisioning")
+		StringVar(&provisionAuthorityFile, "provision-authority-file", "", "hex Ed25519 or ML-DSA-65 public key authorized to approve provisioning")
 	command.Flags().
-		StringVar(&signerAuthorityFile, "signer-authority-file", "", "hex Ed25519 public key authorized to submit signing requests")
+		StringVar(&signerAuthorityFile, "signer-authority-file", "", "hex Ed25519 or ML-DSA-65 public key authorized to submit signing requests")
+	command.Flags().
+		StringArrayVar(&profiles, "profile", nil, "serve this profile, repeatable, at most 8, names of 1 to 32 letters, digits and ._@-; each profile has its own counter state under the one key, requests without a profile are refused, and a sealed state holding the unprofiled scope or another profile is refused (without --profile, the enclave serves only unprofiled requests)")
+	command.Flags().
+		BoolVar(&requireHybridTLS, "require-hybrid-tls", false, "offer only X25519MLKEM768 on the RPC listener and refuse a client without it; a TLS-terminating proxy in the path breaks it")
 	_ = command.MarkFlagRequired("provision-authority-file")
 	_ = command.MarkFlagRequired("signer-authority-file")
 	return command
@@ -149,7 +162,7 @@ func nitroProxyCommand() *cobra.Command {
 		clientKeyFile, enclaveServerName     string
 		provisionAuthorizationFile           string
 		enclaveCID, signerPort, kmsProxyPort uint32
-		provision                            bool
+		provision, requireHybridTLS          bool
 	)
 	command := &cobra.Command{
 		Use:   "proxy",
@@ -181,6 +194,7 @@ func nitroProxyCommand() *cobra.Command {
 					provisionAuthorizationFile,
 					"provisioning authorization",
 					ed25519.SignatureSize,
+					mldsa65.SignatureSize,
 				)
 				if err != nil {
 					return err
@@ -188,10 +202,11 @@ func nitroProxyCommand() *cobra.Command {
 				provisionAuthorization = authorization
 			}
 			dialOptions, err := nitro.RPCDialOptions(nitro.RPCClientTLSConfig{
-				CertificateFile: clientCertFile,
-				KeyFile:         clientKeyFile,
-				RootCAFile:      enclaveCAFile,
-				ServerName:      enclaveServerName,
+				CertificateFile:  clientCertFile,
+				KeyFile:          clientKeyFile,
+				RootCAFile:       enclaveCAFile,
+				ServerName:       enclaveServerName,
+				RequireHybridTLS: requireHybridTLS,
 			})
 			if err != nil {
 				return fmt.Errorf(
@@ -341,7 +356,7 @@ func nitroProxyCommand() *cobra.Command {
 	command.Flags().
 		StringVar(&kmsKeyID, "kms-key-id", "", "KMS key ARN (not an alias) used only with --provision")
 	command.Flags().
-		StringVar(&provisionAuthorizationFile, "provision-authorization-file", "", "hex Ed25519 authorization for the exact provisioning request")
+		StringVar(&provisionAuthorizationFile, "provision-authorization-file", "", "hex Ed25519 or ML-DSA-65 authorization for the exact provisioning request")
 	command.Flags().
 		Uint32Var(&enclaveCID, "enclave-cid", 0, "running enclave CID")
 	command.Flags().
@@ -358,11 +373,14 @@ func nitroProxyCommand() *cobra.Command {
 		StringVar(&enclaveServerName, "enclave-server-name", "", "DNS name in the enclave RPC server certificate")
 	command.Flags().
 		BoolVar(&provision, "provision", false, "generate a new key in an existing empty secret")
+	command.Flags().
+		BoolVar(&requireHybridTLS, "require-hybrid-tls", false, "offer only X25519MLKEM768 to the enclave RPC server and refuse one without it; a TLS-terminating proxy in the path breaks it")
 	_ = command.MarkFlagRequired("enclave-cid")
 	return command
 }
 
-func readFixedHexFile(path, label string, size int) ([]byte, error) {
+// readFixedHexFile reads a hex file holding exactly one of sizes bytes.
+func readFixedHexFile(path, label string, sizes ...int) ([]byte, error) {
 	encoded, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", label, err)
@@ -371,11 +389,15 @@ func readFixedHexFile(path, label string, size int) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode %s: %w", label, err)
 	}
-	if len(raw) != size {
+	if !slices.Contains(sizes, len(raw)) {
+		want := make([]string, len(sizes))
+		for i, size := range sizes {
+			want[i] = strconv.Itoa(size)
+		}
 		return nil, fmt.Errorf(
-			"%s must be %d bytes, got %d",
+			"%s must be %s bytes, got %d",
 			label,
-			size,
+			strings.Join(want, " or "),
 			len(raw),
 		)
 	}

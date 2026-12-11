@@ -489,7 +489,12 @@ func TestIdentityProofAttestsAdminChannel(t *testing.T) {
 
 	if !ed25519.Verify(
 		resp.PublicKey,
-		IdentityBinding(req, resp.PublicKey, resp.EncryptionPublicKey),
+		IdentityBinding(
+			req,
+			resp.PublicKey,
+			resp.EncryptionPublicKey,
+			resp.KEMPublicKey,
+		),
 		resp.Attestation,
 	) {
 		t.Fatal("identity attestation does not verify")
@@ -504,6 +509,7 @@ func TestIdentityProofAttestsAdminChannel(t *testing.T) {
 			tampered,
 			resp.PublicKey,
 			resp.EncryptionPublicKey,
+			resp.KEMPublicKey,
 		),
 		resp.Attestation,
 	) {

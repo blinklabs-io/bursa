@@ -39,6 +39,7 @@ import (
 	"github.com/blinklabs-io/bursa/ui/internal/api"
 	"github.com/blinklabs-io/bursa/ui/internal/cardanonet"
 	"github.com/blinklabs-io/bursa/ui/internal/chain"
+	"github.com/blinklabs-io/bursa/ui/internal/cip204"
 	"github.com/blinklabs-io/bursa/ui/internal/connector"
 	"github.com/blinklabs-io/bursa/ui/internal/contacts"
 	"github.com/blinklabs-io/bursa/ui/internal/dex"
@@ -237,12 +238,17 @@ type Config struct {
 
 // RemoteSubmissionConfig describes the explicitly configured network and TLS
 // boundary for remote transaction submission. All fields are required when
-// any field is set.
+// any field except RequireHybridTLS is set; RequireHybridTLS alone is refused
+// as an incomplete configuration.
 type RemoteSubmissionConfig struct {
 	Addr        string
 	PublicURL   string
 	TLSCertFile string
 	TLSKeyFile  string
+	// RequireHybridTLS makes the listener offer only the X25519MLKEM768 key
+	// exchange, so a client without it is refused instead of negotiating a
+	// classical exchange.
+	RequireHybridTLS bool
 }
 
 // App is a booted wallet stack: a running supervised node and an HTTP control
@@ -270,6 +276,24 @@ type App struct {
 	// Accessed via atomic load/store so Stop is safe under concurrent lifecycle
 	// calls (e.g. mobile deinit racing with an OS background-termination signal).
 	stopped atomic.Int32
+}
+
+// TLS 1.3 is a precondition for Go's X25519MLKEM768 hybrid key exchange, which
+// CurvePreferences left unset enables by default. It does not guarantee it: a
+// TLS 1.3 client without ML-KEM support still negotiates a classical exchange.
+// requireHybrid offers only the hybrid group, which refuses such a client.
+func remoteSubmissionTLSConfig(
+	certificate tls.Certificate,
+	requireHybrid bool,
+) *tls.Config {
+	cfg := &tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		MinVersion:   tls.VersionTLS13,
+	}
+	if requireHybrid {
+		cfg.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	}
+	return cfg
 }
 
 // Boot brings up the full wallet stack described by cfg and starts serving on a
@@ -534,6 +558,10 @@ func Boot(ctx context.Context, cfg Config) (*App, error) {
 	surveySvc := survey.NewService(chainClient, cfg.Network)
 	surveySvc.SetBuilder(spendSvc)
 
+	// CIP-204 holder answers are checked against the embedded node's ledger
+	// history and built into a metadata transaction by the wallet's spend service.
+	answerSvc := cip204.NewService(spendSvc, cip204.FromNode(chainClient))
+
 	// Bind the control-surface listener BEFORE starting the node so an
 	// OS-assigned port (127.0.0.1:0) is known to the caller the moment Boot
 	// returns — the mobile WebView needs the concrete port to load the SPA.
@@ -572,10 +600,13 @@ func Boot(ctx context.Context, cfg Config) (*App, error) {
 				listenErr,
 			)
 		}
-		remoteListener = tls.NewListener(plainListener, &tls.Config{
-			Certificates: []tls.Certificate{certificate},
-			MinVersion:   tls.VersionTLS12,
-		})
+		remoteListener = tls.NewListener(
+			plainListener,
+			remoteSubmissionTLSConfig(
+				certificate,
+				cfg.RemoteSubmission.RequireHybridTLS,
+			),
+		)
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -629,6 +660,7 @@ func Boot(ctx context.Context, cfg Config) (*App, error) {
 		api.WithScriptMigration(migrateScripts),
 		api.WithActivity(activitySvc),
 		api.WithSurveys(surveySvc),
+		api.WithGovernanceAnswers(answerSvc),
 		api.WithExternalHandleResolver(handle.NewAPIResolver()),
 	}
 	if cfg.ConnectorEnabled {

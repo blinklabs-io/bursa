@@ -33,6 +33,7 @@ package main
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
@@ -144,7 +145,7 @@ func (c *client) do(method, path, body string) (string, error) {
 // binding is still over sr, since it does not cover the host fields.
 func (c *client) sign(
 	sr device.SignRequest,
-	hostKey ed25519.PrivateKey,
+	hostKey crypto.Signer,
 	resp *device.SignResponse,
 ) error {
 	if hostKey != nil {
@@ -159,7 +160,9 @@ func (c *client) sign(
 			return err
 		}
 
-		sr = hostkey.Authenticate(sr, hostKey, ch.Challenge)
+		if sr, err = hostkey.Authenticate(sr, hostKey, ch.Challenge); err != nil {
+			return err
+		}
 	}
 
 	req, err := json.Marshal(sr)
@@ -244,7 +247,7 @@ func run(args []string, out io.Writer) error {
 		return fmt.Errorf("invalid -cert: %w", err)
 	}
 
-	var hostKey ed25519.PrivateKey
+	var hostKey crypto.Signer
 
 	if *hostKeyFile != "" {
 		var err error

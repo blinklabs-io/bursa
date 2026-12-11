@@ -13,6 +13,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -27,17 +28,21 @@ import (
 
 const (
 	adminChannelKeyDomain = "bursa-armory-admin-channel-key/1"
-	adminChannelKDFDomain = "bursa-armory-admin-channel-kdf/1"
+	adminChannelKEMDomain = "bursa-armory-admin-channel-kem-key/1"
+	adminChannelKDFDomain = "bursa-armory-admin-channel-kdf/2"
 	maxEncryptedRequest   = 96 << 10
 	x25519KeySize         = 32
 )
 
 // EncryptedAdminRequest carries one private-key provisioning request encrypted
-// to the ephemeral key authenticated by the device identity proof.
+// to the ephemeral keys authenticated by the device identity proof. The
+// channel key combines an X25519 exchange with an ML-KEM-768 encapsulation to
+// the device's KEM key, so an adversary must break both to read the request.
 type EncryptedAdminRequest struct {
 	Version       string `json:"version"`
 	Challenge     []byte `json:"challenge"`
 	HostPublicKey []byte `json:"host_public_key"`
+	KEMCiphertext []byte `json:"kem_ciphertext"`
 	Nonce         []byte `json:"nonce"`
 	Ciphertext    []byte `json:"ciphertext"`
 }
@@ -46,6 +51,7 @@ type EncryptedAdminRequest struct {
 type AdminChannel struct {
 	challenge     []byte
 	hostPublicKey []byte
+	kemCiphertext []byte
 	binding       []byte
 	key           []byte
 }
@@ -67,7 +73,12 @@ func NewAdminChannel(
 		return nil, errors.New("invalid device identity proof")
 	}
 
-	binding := IdentityBinding(req, proof.PublicKey, proof.EncryptionPublicKey)
+	binding := IdentityBinding(
+		req,
+		proof.PublicKey,
+		proof.EncryptionPublicKey,
+		proof.KEMPublicKey,
+	)
 	if !ed25519.Verify(identity, binding, proof.Attestation) {
 		return nil, errors.New(
 			"device identity proof does not verify under the pinned identity key",
@@ -81,13 +92,23 @@ func NewAdminChannel(
 		)
 	}
 
+	kemPublic, err := mlkem.NewEncapsulationKey768(proof.KEMPublicKey)
+	if err != nil {
+		return nil, errors.New(
+			"device identity proof has an invalid ML-KEM key",
+		)
+	}
+
 	shared, err := hostPrivate.ECDH(devicePublic)
 	if err != nil {
 		return nil, fmt.Errorf("derive device channel: %w", err)
 	}
 	defer clear(shared)
 
-	key, err := deriveAdminChannelKey(shared, binding)
+	kemShared, kemCiphertext := kemPublic.Encapsulate()
+	defer clear(kemShared)
+
+	key, err := deriveAdminChannelKey(shared, kemShared, kemCiphertext, binding)
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +116,7 @@ func NewAdminChannel(
 	return &AdminChannel{
 		challenge:     bytes.Clone(req.Challenge),
 		hostPublicKey: bytes.Clone(req.HostPublicKey),
+		kemCiphertext: kemCiphertext,
 		binding:       binding,
 		key:           key,
 	}, nil
@@ -129,19 +151,21 @@ func (c *AdminChannel) Seal(body []byte) (EncryptedAdminRequest, error) {
 		Version:       Protocol,
 		Challenge:     bytes.Clone(c.challenge),
 		HostPublicKey: bytes.Clone(c.hostPublicKey),
+		KEMCiphertext: bytes.Clone(c.kemCiphertext),
 		Nonce:         nonce,
 		Ciphertext:    aead.Seal(nil, nonce, body, c.binding),
 	}, nil
 }
 
-func deriveAdminPrivate(
+func deriveAdminSeed(
+	domain string,
 	challengeKey []byte,
 	route string,
 	challenge, hostPublicKey []byte,
-) (*ecdh.PrivateKey, error) {
+) []byte {
 	m := hmac.New(sha256.New, challengeKey)
 	for _, field := range [][]byte{
-		[]byte(adminChannelKeyDomain),
+		[]byte(domain),
 		[]byte(Protocol),
 		[]byte(route),
 		challenge,
@@ -150,16 +174,73 @@ func deriveAdminPrivate(
 		_, _ = m.Write([]byte(strconv.Itoa(len(field)) + ":"))
 		_, _ = m.Write(field)
 	}
-	seed := m.Sum(nil)
+
+	return m.Sum(nil)
+}
+
+func deriveAdminPrivate(
+	challengeKey []byte,
+	route string,
+	challenge, hostPublicKey []byte,
+) (*ecdh.PrivateKey, error) {
+	seed := deriveAdminSeed(
+		adminChannelKeyDomain,
+		challengeKey,
+		route,
+		challenge,
+		hostPublicKey,
+	)
 	defer clear(seed)
 
 	return ecdh.X25519().NewPrivateKey(seed)
 }
 
-func deriveAdminChannelKey(shared, binding []byte) ([]byte, error) {
+// deriveAdminKEM derives the device's one-use ML-KEM-768 decapsulation key
+// from the challenge key, so the device keeps no per-challenge state.
+func deriveAdminKEM(
+	challengeKey []byte,
+	route string,
+	challenge, hostPublicKey []byte,
+) (*mlkem.DecapsulationKey768, error) {
+	root := deriveAdminSeed(
+		adminChannelKEMDomain,
+		challengeKey,
+		route,
+		challenge,
+		hostPublicKey,
+	)
+	defer clear(root)
+
+	seed := make([]byte, mlkem.SeedSize)
+	defer clear(seed)
+	if _, err := io.ReadFull(
+		hkdf.New(sha256.New, root, nil, []byte(adminChannelKEMDomain)),
+		seed,
+	); err != nil {
+		return nil, fmt.Errorf("derive admin channel KEM key: %w", err)
+	}
+
+	return mlkem.NewDecapsulationKey768(seed)
+}
+
+// deriveAdminChannelKey mixes both shared secrets. The KEM ciphertext is part
+// of the key derivation input, and the binding (which covers the X25519 and
+// ML-KEM public keys) is the salt, so the key depends on the whole transcript.
+func deriveAdminChannelKey(
+	shared, kemShared, kemCiphertext, binding []byte,
+) ([]byte, error) {
+	secret := make([]byte, 0, len(shared)+len(kemShared))
+	secret = append(secret, shared...)
+	secret = append(secret, kemShared...)
+	defer clear(secret)
+
+	info := make([]byte, 0, len(adminChannelKDFDomain)+len(kemCiphertext))
+	info = append(info, adminChannelKDFDomain...)
+	info = append(info, kemCiphertext...)
+
 	key := make([]byte, chacha20poly1305.KeySize)
 	if _, err := io.ReadFull(
-		hkdf.New(sha256.New, shared, binding, []byte(adminChannelKDFDomain)),
+		hkdf.New(sha256.New, secret, binding, info),
 		key,
 	); err != nil {
 		clear(key)
@@ -200,6 +281,21 @@ func (s *Service) openAdminRequest(
 	}
 	defer clear(shared)
 
+	kemPrivate, err := deriveAdminKEM(
+		s.challengeKey,
+		route,
+		req.Challenge,
+		req.HostPublicKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+	kemShared, err := kemPrivate.Decapsulate(req.KEMCiphertext)
+	if err != nil {
+		return nil, errors.New("invalid encrypted admin request")
+	}
+	defer clear(kemShared)
+
 	identity, err := s.chip.PublicKeyEd25519(profile.IdentityKeyID)
 	if err != nil {
 		s.logf("read identity public key: %v", err)
@@ -215,8 +311,14 @@ func (s *Service) openAdminRequest(
 		proof,
 		identity,
 		devicePrivate.PublicKey().Bytes(),
+		kemPrivate.EncapsulationKey().Bytes(),
 	)
-	key, err := deriveAdminChannelKey(shared, binding)
+	key, err := deriveAdminChannelKey(
+		shared,
+		kemShared,
+		req.KEMCiphertext,
+		binding,
+	)
 	if err != nil {
 		return nil, err
 	}

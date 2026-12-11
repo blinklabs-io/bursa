@@ -17,6 +17,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"log/slog"
 	"net"
@@ -29,6 +31,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blinklabs-io/bursa/internal/config"
 	"github.com/blinklabs-io/bursa/internal/signer"
 )
 
@@ -298,6 +301,130 @@ func TestNewSignerHTTPServerReadTimeout(t *testing.T) {
 			srv.ReadTimeout,
 			signerReadTimeout,
 		)
+	}
+}
+
+func TestSignerTLSRequiresTLS13(t *testing.T) {
+	fixture := httptest.NewTLSServer(http.NotFoundHandler())
+	defer fixture.Close()
+	certificate := fixture.TLS.Certificates[0]
+	roots := x509.NewCertPool()
+	roots.AddCert(fixture.Certificate())
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newSignerHTTPServer("", http.NotFoundHandler())
+	srv.TLSConfig = newSignerTLSConfig(config.SignerConfig{})
+	srv.TLSConfig.Certificates = []tls.Certificate{certificate}
+	go func() { _ = srv.ServeTLS(ln, "", "") }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	handshake := func(cfg *tls.Config) (tls.ConnectionState, error) {
+		cfg.RootCAs = roots
+		cfg.ServerName = "example.com"
+		conn, err := tls.Dial("tcp", ln.Addr().String(), cfg)
+		if err != nil {
+			return tls.ConnectionState{}, err
+		}
+		defer conn.Close()
+		return conn.ConnectionState(), nil
+	}
+
+	_, err = handshake(&tls.Config{
+		MinVersion: tls.VersionTLS12,
+		MaxVersion: tls.VersionTLS12,
+	})
+	if err == nil ||
+		!strings.Contains(err.Error(), "protocol version not supported") {
+		t.Fatalf("TLS 1.2 client: got %v, want protocol version alert", err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		curves []tls.CurveID
+		want   tls.CurveID
+	}{
+		{"default client uses hybrid", nil, tls.X25519MLKEM768},
+		{"classical client still connects", []tls.CurveID{tls.X25519}, tls.X25519},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, err := handshake(&tls.Config{CurvePreferences: tc.curves})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Version != tls.VersionTLS13 || state.CurveID != tc.want {
+				t.Fatalf(
+					"negotiated %s with %s, want TLS 1.3 with %s",
+					tls.VersionName(state.Version), state.CurveID, tc.want,
+				)
+			}
+		})
+	}
+}
+
+func TestSignerRequireHybridTLSRefusesClassicalOnlyClient(t *testing.T) {
+	t.Parallel()
+
+	fixture := httptest.NewTLSServer(http.NotFoundHandler())
+	defer fixture.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(fixture.Certificate())
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newSignerHTTPServer("", http.NotFoundHandler())
+	srv.TLSConfig = newSignerTLSConfig(config.SignerConfig{RequireHybridTLS: true})
+	srv.TLSConfig.Certificates = []tls.Certificate{fixture.TLS.Certificates[0]}
+	go func() { _ = srv.ServeTLS(ln, "", "") }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	dial := func(curves []tls.CurveID) (tls.ConnectionState, error) {
+		conn, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{
+			RootCAs:          roots,
+			ServerName:       "example.com",
+			CurvePreferences: curves,
+		})
+		if err != nil {
+			return tls.ConnectionState{}, err
+		}
+		defer conn.Close()
+		return conn.ConnectionState(), nil
+	}
+
+	state, err := dial(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.CurveID != tls.X25519MLKEM768 {
+		t.Fatalf("hybrid client negotiated %s", state.CurveID)
+	}
+	_, err = dial([]tls.CurveID{tls.X25519})
+	if err == nil || !strings.Contains(err.Error(), "handshake failure") {
+		t.Fatalf("classical-only client: got %v, want handshake failure", err)
+	}
+}
+
+func TestValidateSignerHybridTLSNeedsTLS(t *testing.T) {
+	t.Parallel()
+
+	if err := validateSignerHybridTLS(config.SignerConfig{
+		RequireHybridTLS: true,
+	}); err == nil || !strings.Contains(err.Error(), "require_hybrid_tls") {
+		t.Fatalf("plaintext listener: got %v, want require_hybrid_tls error", err)
+	}
+	if err := validateSignerHybridTLS(config.SignerConfig{
+		RequireHybridTLS: true,
+		TLSCertFile:      "cert.pem",
+		TLSKeyFile:       "key.pem",
+	}); err != nil {
+		t.Fatalf("TLS listener: %v", err)
+	}
+	if err := validateSignerHybridTLS(config.SignerConfig{}); err != nil {
+		t.Fatalf("default: %v", err)
 	}
 }
 

@@ -102,6 +102,99 @@ func TestLoadConfigFile_StorageAllowUnencryptedWalletStorage(t *testing.T) {
 	}
 }
 
+// Not t.Parallel: t.Setenv and the package-level globalConfig.
+func TestRequireHybridTLSEnv(t *testing.T) {
+	globalConfig = defaultConfig()
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Api.RequireHybridTLS || cfg.Signer.RequireHybridTLS ||
+		cfg.KESAgent.AttestedRequireHybridTLS {
+		t.Fatal("require_hybrid_tls must default to false")
+	}
+
+	t.Setenv("API_REQUIRE_HYBRID_TLS", "true")
+	t.Setenv("SIGNER_REQUIRE_HYBRID_TLS", "true")
+	t.Setenv("KESAGENT_ATTESTED_REQUIRE_HYBRID_TLS", "true")
+	globalConfig = defaultConfig()
+	cfg, err = LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.Api.RequireHybridTLS || !cfg.Signer.RequireHybridTLS ||
+		!cfg.KESAgent.AttestedRequireHybridTLS {
+		t.Fatalf(
+			"require_hybrid_tls env not loaded: api=%v signer=%v kes=%v",
+			cfg.Api.RequireHybridTLS,
+			cfg.Signer.RequireHybridTLS,
+			cfg.KESAgent.AttestedRequireHybridTLS,
+		)
+	}
+}
+
+// Not t.Parallel: the package-level globalConfig.
+func TestLoadConfigFile_RequireHybridTLS(t *testing.T) {
+	yaml := `
+api:
+  require_hybrid_tls: true
+signer:
+  require_hybrid_tls: true
+  backends:
+    - name: "gcp"
+      type: "confidential-space"
+      require_hybrid_tls: true
+kes_agent:
+  attested_require_hybrid_tls: true
+`
+	path := filepath.Join(t.TempDir(), "bursa.yaml")
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	globalConfig = defaultConfig()
+	cfg, err := LoadConfigFile(path)
+	if err != nil {
+		t.Fatalf("LoadConfigFile: %v", err)
+	}
+	if !cfg.Api.RequireHybridTLS || !cfg.Signer.RequireHybridTLS ||
+		!cfg.KESAgent.AttestedRequireHybridTLS ||
+		len(cfg.Signer.Backends) != 1 ||
+		!cfg.Signer.Backends[0].RequireHybridTLS {
+		t.Fatalf("require_hybrid_tls YAML not loaded: %+v", cfg)
+	}
+}
+
+func TestAgeRequirePostQuantumEnv(t *testing.T) {
+	previous := globalConfig
+	t.Cleanup(func() { globalConfig = previous })
+	t.Setenv("AGE_REQUIRE_POST_QUANTUM", "true")
+	globalConfig = defaultConfig()
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.Age.RequirePostQuantum {
+		t.Fatal("AGE_REQUIRE_POST_QUANTUM was not loaded")
+	}
+}
+
+func TestLoadConfigFile_AgeRequirePostQuantum(t *testing.T) {
+	previous := globalConfig
+	t.Cleanup(func() { globalConfig = previous })
+	configPath := filepath.Join(t.TempDir(), "bursa.yml")
+	if err := os.WriteFile(configPath, []byte("age:\n  require_post_quantum: true\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	globalConfig = defaultConfig()
+	cfg, err := LoadConfigFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadConfigFile: %v", err)
+	}
+	if !cfg.Age.RequirePostQuantum {
+		t.Fatal("age.require_post_quantum was not loaded")
+	}
+}
+
 func TestLoadConfigFile_SignerSection(t *testing.T) {
 	yaml := `
 signer:

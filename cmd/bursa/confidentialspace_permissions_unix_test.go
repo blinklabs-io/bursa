@@ -31,7 +31,7 @@ func TestConfidentialSpaceTLSConfigRejectsPermissiveKey(t *testing.T) {
 			if err := os.Chmod(keyFile, mode); err != nil {
 				t.Fatal(err)
 			}
-			_, err := confidentialSpaceTLSConfig(certFile, keyFile, certFile)
+			_, err := confidentialSpaceTLSConfig(certFile, keyFile, certFile, false)
 			if !errors.Is(err, bursa.ErrInsecureFileMode) {
 				t.Fatalf(
 					"confidentialSpaceTLSConfig error = %v, want ErrInsecureFileMode",

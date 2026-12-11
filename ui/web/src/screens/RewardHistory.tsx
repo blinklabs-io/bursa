@@ -1,10 +1,12 @@
-import { useMemo } from "react";
+import { useMemo, useState, useId } from "react";
 import { useRewards } from "../api/hooks";
-import type { RewardEntry } from "../api/types";
 import { Table } from "../components/Table";
 import { CopyButton } from "../components/CopyButton";
 import { ExplorerLink } from "../components/ExplorerLink";
 import { formatAda } from "../format";
+import { Select } from "../components/Select";
+import { Button } from "../components/Button";
+import { summarizeRewards } from "../rewards";
 
 interface RewardHistoryProps {
   // Optional so no-prop callers/tests keep working; the app always passes the
@@ -18,23 +20,15 @@ function truncatePool(id: string): string {
   return id.slice(0, 10) + "…" + id.slice(-6);
 }
 
-/** Sum reward amounts (decimal lovelace strings) with BigInt precision. */
-function totalLovelace(rewards: RewardEntry[]): string {
-  let sum = 0n;
-  for (const r of rewards) {
-    if (/^\d+$/.test(r.amount)) sum += BigInt(r.amount);
-  }
-  return sum.toString();
-}
-
 export function RewardHistory({ network = "preview" }: RewardHistoryProps = {}) {
   const rewards = useRewards();
-
-  const list = useMemo(() => {
-    const rows = rewards.data?.rewards ?? [];
-    // Node returns oldest-first; show newest epoch first, like Activity.
-    return [...rows].sort((a, b) => b.epoch - a.epoch);
-  }, [rewards.data]);
+  const [range, setRange] = useState("all");
+  const [type, setType] = useState("all");
+  const id = useId();
+  const summary = useMemo(() => summarizeRewards(rewards.data?.rewards ?? [], range === "all" ? null : Number(range), type === "all" ? null : type), [rewards.data, range, type]);
+  const list = summary.rows;
+  const types = [...new Set((rewards.data?.rewards ?? []).map((entry) => entry.type || "unknown"))].sort();
+  const filtered = range !== "all" || type !== "all";
 
   if (rewards.loading) {
     return <p>Loading…</p>;
@@ -48,7 +42,7 @@ export function RewardHistory({ network = "preview" }: RewardHistoryProps = {}) 
     );
   }
 
-  if (list.length === 0) {
+  if ((rewards.data?.rewards.length ?? 0) === 0) {
     return (
       <div className="reward-history">
         <p className="muted">No rewards yet</p>
@@ -86,16 +80,51 @@ export function RewardHistory({ network = "preview" }: RewardHistoryProps = {}) 
     ),
   }));
 
-  const total = totalLovelace(list);
+  const chartEpochs = summary.epochs.slice(-30);
 
   return (
     <div className="reward-history">
       <div className="reward-summary">
         <span className="field-label">Total rewards</span>
-        <span className="total-accent mono">{formatAda(total)} ADA</span>
+        <span className="total-accent mono">{formatAda(summary.total)} ADA</span>
       </div>
 
-      <Table columns={columns} rows={rows} />
+      <div className="reward-filters">
+        <div>
+          <label className="field-label" htmlFor={`${id}-range`}>Epoch range</label>
+          <Select id={`${id}-range`} value={range} onChange={(event) => setRange(event.target.value)} options={[
+            { value: "all", label: "All epochs" },
+            { value: "10", label: "Latest 10 epochs" },
+            { value: "30", label: "Latest 30 epochs" },
+          ]} />
+        </div>
+        <div>
+          <label className="field-label" htmlFor={`${id}-type`}>Reward type</label>
+          <Select id={`${id}-type`} value={type} onChange={(event) => setType(event.target.value)} options={[
+            { value: "all", label: "All types" },
+            ...types.map((value) => ({ value, label: value === "unknown" ? "Unspecified" : value.charAt(0).toUpperCase() + value.slice(1) })),
+          ]} />
+        </div>
+        {filtered && <Button variant="ghost" onClick={() => { setRange("all"); setType("all"); }}>Reset filters</Button>}
+      </div>
+      <p className="helper-text">Ranges end at the latest epoch reported by your node. Missing epochs are omitted.</p>
+      {summary.invalidCount > 0 && <p role="status" className="helper-text">{summary.invalidCount} reward record{summary.invalidCount === 1 ? "" : "s"} could not be read. Totals exclude those records.</p>}
+      {filtered && <p className="reward-selected">Rewards in view: <strong className="mono">{formatAda(summary.selectedTotal)} ADA</strong></p>}
+      {chartEpochs.length > 0 && (
+        <figure className="reward-chart" aria-label="Rewards by epoch">
+          <figcaption>Rewards by epoch{summary.epochs.length > 30 ? " · latest 30 reported epochs" : ""}</figcaption>
+          <ol>
+            {chartEpochs.map((entry) => (
+              <li key={entry.epoch}>
+                <span className="reward-epoch">Epoch {entry.epoch}</span>
+                <span className="reward-bar-track" aria-hidden="true"><span className="reward-bar" style={{ width: `${entry.scale / 10}%` }} /></span>
+                <span className="mono">{formatAda(entry.amount)} ADA</span>
+              </li>
+            ))}
+          </ol>
+        </figure>
+      )}
+      {rows.length > 0 ? <Table columns={columns} rows={rows} /> : <p className="muted">No rewards match these filters.</p>}
 
       {rewards.data?.provisional && rewards.data.note && (
         <p className="helper-text">{rewards.data.note}</p>

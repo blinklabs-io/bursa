@@ -99,8 +99,7 @@ For an unprofiled workload, the evidence must commit to
 For a non-empty profile, let `LP(x)` be `decimal(len(x)) || ":" || x`; the
 evidence must instead commit to
 `sha256(LP("bursa-attested-inventory-profile/1") || LP("bursa-attested-signer/1") || LP(nonce) || LP(profile) || for each key: decimal(len(role)) || ":" || role || public_key)`.
-Nitro is legacy/unprofiled only and carries the unprofiled digest in the
-document's `user_data`. Confidential Space carries the selected digest as
+Nitro carries the selected digest in the document's `user_data`. Confidential Space carries the selected digest as
 `hex(binding)` in the token's `eat_nonce`; Armory signs the profile-bound digest
 with the device identity key. Keys are identified by their Cardano key hash
 (blake2b-224 of the public key) and carry the role the enclave attests:
@@ -218,10 +217,10 @@ the enclave image, outside the signer:
 
 The production workload, host proxy, provisioning/reload flow, KMS policy, and
 PCR build and rotation procedure are documented in
-[`nitro-custody.md`](nitro-custody.md). That enclave signs only `opcert`
-requests with an explicit issue counter. It implements no profile, so a Nitro
-backend must leave `profile` empty and uses only the legacy unprofiled inventory
-digest.
+[`nitro-custody.md`](nitro-custody.md). That enclave signs `opcert` and
+`opcert-next` requests. It serves the profiles it was started with, each with
+its own counter state; a Nitro backend sets `profile` only to one of them, and
+leaves it empty for an enclave started without any.
 
 ## GCP Confidential Space
 
@@ -500,8 +499,10 @@ bursa confidential-space-workload \
 
 `--import` requires `--state-secret` and `--import-authority-file`, and excludes
 `--profile` and `--create-profile-counter`: the profiles come from the request.
-`--import-authority-file` holds the hex Ed25519 public key of the
-provisioning authority. It must be a different key from the signer client's
+`--import-authority-file` holds the hex Ed25519 or ML-DSA-65 public key of
+the provisioning authority. For an authority written by `armory-pool host-key
+-algorithm mldsa65`, that is the `public_key` it prints, decoded from base64
+and written as hex. It must be a different key from the signer client's
 mTLS identity: the workload refuses a request whose client certificate carries
 the authority's key, and the import client refuses to run with one. Import mode
 keeps mutual TLS, serves only `POST /v1/import/challenge` and
@@ -530,11 +531,14 @@ bursa confidential-space import \
   (`cborHex` is `5820` and the 32-byte seed), as `cardano-cli` and
   `bursa key pool-cold` write it. The seed is the workload's Ed25519 seed. An
   extended key is refused: its first 32 bytes are a scalar, not the seed.
+- `--require-hybrid-tls` offers only X25519MLKEM768 and refuses a workload
+  without it; start the workload with the same flag. It is off by default.
 - `--vkey-file` is the pool's registered `StakePoolVerificationKey_ed25519`
   file. The client checks that the signing key derives it, and the workload
   checks it again before it wraps anything.
-- `--authority-key-file` is the authority's hex Ed25519 seed (or 64-byte private
-  key).
+- `--authority-key-file` is the authority's `ArmoryHostSigningKey_mldsa65`
+  envelope file, or its hex Ed25519 seed (or 64-byte private key). The workload
+  must be started with the matching public key in `--import-authority-file`.
 - Each `--profile` is `NAME=NEXT`. `NEXT` belongs to that profile alone: it
   seeds the profile's own counter record (`NextIssueNumber`), the one the
   profile's counter object or sealed record holds, so profiles never share it
@@ -556,21 +560,29 @@ bursa confidential-space import \
 
 The import runs in three steps.
 
-1. The challenge. `POST /v1/import/challenge` makes a one-use X25519 key pair
-   and a fresh 32-byte challenge, and returns the public key with an attestation
-   token whose nonces are `hex(challenge)` and `hex(SHA-256(public key))`.
+1. The challenge. `POST /v1/import/challenge` makes a one-use X25519 key pair,
+   a one-use ML-KEM-768 key pair and a fresh 32-byte challenge, and returns both
+   public keys (`public_key`, `kem_public_key`) with an attestation token whose
+   nonces are `hex(challenge)` and `hex(SHA-256(len-prefixed X25519 public key
+   and ML-KEM encapsulation key))`.
 2. The client check. The client verifies the token with the signer's
    Confidential Space verifier: Google's signature, the audience, the image
    digest, the production image (`disabled-since-boot`, secure boot, a stable
    image), and that the token carries both nonces. It builds nothing, and sends
    nothing, if any check fails.
 3. The request. The client seals the key and the profile list to the workload's
-   key with X25519, HKDF-SHA-256 and XChaCha20-Poly1305, the construction of the
-   Armory provisioning channel. The HKDF salt and the AEAD additional data are a
-   binding over the protocol version, the route, the challenge, the token nonce,
-   both X25519 public keys, the KMS key name and the sorted profile names. The
-   authority signs, with Ed25519, a digest of that binding and the SHA-256 of the
-   ciphertext, as Nitro provisioning signs its binding.
+   keys with a hybrid X25519 and ML-KEM-768 exchange, HKDF-SHA-256 and
+   XChaCha20-Poly1305. It encapsulates to the workload's ML-KEM key and sends the
+   ciphertext as `kem_ciphertext`; a request without it is refused. The HKDF
+   input is the X25519 shared secret followed by the ML-KEM shared secret, so a
+   recording of the exchange stays sealed unless both X25519 and ML-KEM-768 are
+   broken. The HKDF salt and the AEAD additional data are a binding over the
+   protocol version, the route, the challenge, the token nonce, both X25519
+   public keys, the ML-KEM encapsulation key and ciphertext, the KMS key name and
+   the sorted profile names. The
+   authority signs, with Ed25519 or ML-DSA-65 as its key is, a digest of that
+   binding and the SHA-256 of the ciphertext, as Nitro provisioning signs its
+   binding.
 
 #### Several pool keys in one workload
 
@@ -655,6 +667,17 @@ server certificate. Configure `tls_client_cert_file` and
 `tls_client_key_file` with a client identity issued by the CA passed to
 `--client-ca-file`. The workload has no plaintext or optional-client-certificate
 mode.
+
+By default a signer without the hybrid key exchange still negotiates a
+classical one. Both ends are Bursa, so `--require-hybrid-tls` on the workload
+and `require_hybrid_tls: true` on the signer backend offer only X25519MLKEM768
+and refuse a peer without it. `bursa confidential-space import` takes
+the same `--require-hybrid-tls` flag. On the backend the setting needs an
+`https` address. A TLS-terminating proxy in the path breaks it, which is why it
+is off by default. The `nitro` and `armory` backends take the same setting only
+with an `https` address, which the `unix://` socket of `bursa nitro proxy` and
+the armory's plain `http://` link are not. Backend types other than
+`confidential-space`, `nitro` and `armory` refuse it.
 
 The credential file must be a Google external-account configuration that uses
 `https://sts.googleapis.com/v1/token`, does not impersonate a service account,
@@ -841,8 +864,8 @@ a signed transaction; it is not part of the API response.
 `host_key_file` holds a host signing key written by `armory-pool host-key`
 and registered on the device. With it set, the signer fetches a one-time
 challenge from `/v1/challenge` before each signature and adds `challenge`,
-`host_key` and `host_signature` to the request: an Ed25519 signature over
-`AttestedRequestBinding`, the domain `bursa-armory-request/1` followed by the
+`host_key` and `host_signature` to the request: an Ed25519 or ML-DSA-65
+signature, as the key is, over `AttestedRequestBinding`, the domain `bursa-armory-request/1` followed by the
 request fields and the challenge, length-prefixed as in the response binding.
 A device with a registered host key refuses requests without it. The file
 must not be readable by group or others, and an unreadable or malformed file
@@ -870,14 +893,24 @@ imported, so the pool can move to a replacement device.
 
 Before `armory-pool` reads a cold or owner signing key from standard input, it
 requires `-identity`, obtains a one-time challenge, and sends its ephemeral
-X25519 public key to `/v1/identity`. The device signs the route, challenge, both
-ephemeral encryption keys, and its public identity under the pinned identity
-key. The tool verifies that proof before reading the request, then encrypts the
-complete request to the authenticated device key. A forwarding or substituted
-HTTP endpoint sees only ciphertext. This holds only when the pinned identity
-came from a trusted source: `armory/e2e/sim-signer-opcert.sh` pins the identity
-it read over the same link, which protects against a later substitution but
-not against an endpoint present from the start.
+X25519 public key to `/v1/identity`. The device answers with an ephemeral
+X25519 public key and an ephemeral ML-KEM-768 encapsulation key, and signs the
+route, challenge, the host key, both device keys, and its public identity under
+the pinned identity key. The tool verifies that proof before reading the
+request. It then performs the X25519 exchange, encapsulates to the ML-KEM key,
+and derives the channel key with HKDF-SHA-256 from both shared secrets, the
+signed binding and the KEM ciphertext. The complete request is encrypted under
+that key with XChaCha20-Poly1305 and sent with the host X25519 public key and
+the KEM ciphertext. Reading a recorded request therefore requires breaking
+both X25519 and ML-KEM-768, which keeps a cold-key seed confidential against an
+adversary who records the link now and gains a quantum computer later. A device
+rejects a request that carries no KEM ciphertext, and the tool rejects a proof
+with no valid ML-KEM key, so the tool and the device firmware must be updated
+together: a device with older firmware needs reflashing. A forwarding or
+substituted HTTP endpoint sees only ciphertext. This holds only when the pinned
+identity came from a trusted source: `armory/e2e/sim-signer-opcert.sh` pins the
+identity it read over the same link, which protects against a later
+substitution but not against an endpoint present from the start.
 
 The identity proof rate limit is device-wide, so a peer on the USB link can
 exhaust it and keep the operator from provisioning until the window passes.
@@ -1058,6 +1091,17 @@ armory-pool -identity "$IDENTITY" -host-key host.skey provision profile < profil
 armory-pool -host-key host.skey wipe signlog < wipe-request.json
 armory-pool wipe device < wipe-request.json
 ```
+
+`host-key` writes an Ed25519 key by default. `-algorithm mldsa65` writes an
+ML-DSA-65 (FIPS 204) key in an `ArmoryHostSigningKey_mldsa65` envelope, whose
+cborHex is a CBOR byte string holding the 32-byte seed (`5820` followed by the
+seed), with an empty signing context. The key and
+signature lengths (1952 and 3309 bytes, against 32 and 64) tell the device
+which algorithm to verify, and a device can pin both kinds at once. A device
+holding an ML-DSA-65 key stores its host key list in a larger versioned
+format, 7856 bytes, which an older image reads as an unreadable list: do not
+flash an older image over such a device. A list of Ed25519 keys keeps the
+earlier format, so removing the last ML-DSA-65 key restores it.
 
 For a multi image, `armory-pool host-key -scope prime-mainnet -out prime.key`
 prints a request that names the scope, and `-host-key-dir DIR` picks

@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/blinklabs-io/bursa/internal/txbuilder"
@@ -105,10 +104,12 @@ func writeJSONOutput(data interface{}, outFile string) error {
 		return err
 	}
 	if outFile == "" {
-		fmt.Println(string(enc))
+		if err := printlnStdout(string(enc)); err != nil {
+			return err
+		}
 		return nil
 	}
-	return os.WriteFile(outFile, enc, 0o600)
+	return writeOutputFile(outFile, enc)
 }
 
 func RunQueryPool(

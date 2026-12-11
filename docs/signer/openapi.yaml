@@ -274,9 +274,11 @@ components:
       description: |
         Authorized-keys request signing (`signer.authorized_keys`). The caller
         signs the canonical string
-        `METHOD|PATH|HEX(SHA-256(body))|TIMESTAMP|NONCE` with its Ed25519
-        private key and sends four headers:
-          * `X-Bursa-Signature` - lower-case hex of the 64-byte Ed25519 signature
+        `METHOD|PATH|HEX(SHA-256(body))|TIMESTAMP|NONCE` with its private key
+        (Ed25519, or ML-DSA-65 with an empty context string, per the caller's
+        configured `algorithm`) and sends four headers:
+          * `X-Bursa-Signature` - lower-case hex of the detached signature
+            (64 bytes Ed25519, 3309 bytes ML-DSA-65)
           * `X-Bursa-Key`       - caller identity naming a configured key
           * `X-Bursa-Timestamp` - Unix seconds (decimal), used in the signature
           * `X-Bursa-Nonce`     - a client-unique value per request

@@ -42,18 +42,21 @@ backends:
 ```
 
 Create a dedicated CA for the proxy identity. Create an offline Ed25519
-provisioning authority and put only its 32-byte lowercase-hex public key in the
-EIF. Create a separate signer host key and put its 32-byte lowercase-hex public
-key in the EIF; its private key is the signer's `host_key_file` and must not be
+or ML-DSA-65 provisioning authority and put only its lowercase-hex public key
+(32 bytes for Ed25519, 1952 for ML-DSA-65) in the EIF. Create a separate signer
+host key and put its lowercase-hex public key in the EIF; its private key is the signer's `host_key_file` and must not be
 readable by the proxy service user. The provisioning authority private key must
 remain outside both the EIF and parent instance. Put the CA certificate and the
 enclave server certificate and owner-only key in the EIF. Install the proxy
 client certificate, its owner-only key, and the enclave server CA on the parent
 for the dedicated proxy service user.
 
-`host_key_file` uses the owner-only `ArmoryHostSigningKey_ed25519` text envelope
-accepted by the attested signer backends. `signer-authority-file` is the
-lowercase-hex public key corresponding to that private key.
+`host_key_file` uses the owner-only `ArmoryHostSigningKey_ed25519` or
+`ArmoryHostSigningKey_mldsa65` text envelope accepted by the attested signer
+backends. `signer-authority-file` is the lowercase-hex public key corresponding
+to that private key: 32 bytes for Ed25519, 1952 bytes for ML-DSA-65. The
+provisioning authority and its `--provision-authorization-file` signature take
+either algorithm in the same way.
 
 Run `bursa nitro enclave` as the EIF entry point:
 
@@ -89,8 +92,9 @@ its own restart repeats that recovery path.
 Provisioning is explicit and writes only an existing empty secret. The proxy
 refuses to replace an existing wrapped pool-cold key. Before provisioning,
 the offline authority must sign `ProvisionAuthorizationBinding` for the exact
-protocol version, region, KMS key ARN, and `pool` role. Store the 64-byte
-signature as lowercase hex on the parent:
+protocol version, region, KMS key ARN, and `pool` role. Store the signature,
+64 bytes for an Ed25519 authority or 3309 bytes for ML-DSA-65, as lowercase
+hex on the parent:
 
 ```text
 bursa nitro proxy --provision --enclave-cid <cid> --region <region> \
@@ -116,6 +120,20 @@ without making the host or its AWS credentials an authorization source.
 The enclave returns the original envelope when an accepted provisioning request
 is repeated, and refuses to reload a different key while one is active. A
 replayed authorization therefore cannot replace the active pool key.
+
+## KMS response confidentiality
+
+AWS KMS accepts only RSAES_OAEP_SHA_256 for the recipient key wrap, so the
+data key returned in `CiphertextForRecipient` is protected by RSA-2048 and the
+wrap itself cannot be made post-quantum. The enclave therefore requires the
+KMS TLS session to use TLS 1.3 with the hybrid post-quantum key exchange
+X25519MLKEM768, which KMS supports on all endpoints. The enclave offers no other
+key exchange group, so a connection that cannot negotiate it fails instead of
+falling back to classical ECDH, and a recording of the response cannot be
+decrypted later by breaking RSA alone. The proxy forwards the TLS bytes
+unchanged, so the session is end to end between the enclave and KMS. Confirm
+the negotiated group in the CloudTrail `tlsDetails.keyExchange` field of KMS
+events.
 
 ## KMS recipient policy
 
@@ -157,7 +175,11 @@ does not need permission to decrypt a data key without recipient attestation.
 
 The host/enclave gRPC protocol is `bursa-nitro-custody/1`. Every RPC requires
 TLS 1.3 and a proxy client certificate from the enclave's dedicated client CA;
-there is no plaintext or anonymous mode. Both RPC private-key files must deny
+there is no plaintext or anonymous mode. By default a peer without the hybrid
+key exchange still negotiates a classical one. `bursa nitro enclave
+--require-hybrid-tls` and `bursa nitro proxy --require-hybrid-tls` offer only
+X25519MLKEM768 on their side and refuse a peer without it; set it on both. A
+TLS-terminating proxy between them breaks it. Both RPC private-key files must deny
 group and other access. JSON-encoded gRPC messages reject unknown fields and
 trailing values. The signer-facing protocol remains
 `bursa-attested-signer/1`, so the existing `KeyRef` path retains caller ACL,
@@ -173,8 +195,8 @@ operational-certificate payloads and maintains its nonce and issue counter
 guards while the key remains loaded, and seals the counter state (see
 below).
 
-The enclave accepts only the `pool` role and `opcert` purpose, without a
-workload profile. It signs the canonical 48-byte `OCertSignable` value:
+The enclave accepts only the `pool` role and the `opcert` and `opcert-next`
+purposes. It signs the canonical 48-byte `OCertSignable` value:
 
 ```text
 KES verification key (32 bytes) || issue counter (uint64 big endian) ||
@@ -187,6 +209,31 @@ replay, a counter below the stored one, an equal counter with a different
 payload, a wrong key hash or role, malformed payloads, and unsupported
 protocol versions. The signer verifies the returned Ed25519
 signature before constructing the operational certificate.
+
+For `opcert-next` the payload carries the counter on chain, and the enclave
+chooses the issue number with the armory device's rules
+(`internal/signer/opcertrule`), as the Confidential Space workload does. It
+issues the chain counter plus one and returns it as `issue_counter`, signing
+the payload with that number in place. It refuses a chain counter below the
+highest one reported, above the last number it issued, or at or above the
+maximum uint64 minus 2, as it never issues a number at or above the maximum
+uint64 minus 1. It refuses a KES period below the one recorded for the last
+number, while it signs the last number again at an equal or higher period. A
+refusal carries the rule's text in the response, consumes no nonce and changes
+no state; the signer maps the three counter texts to a counter conflict. The
+enclave seals the floor, the last number and its KES period with each
+signature. An explicit `opcert` request records its number and period too, so
+a later `opcert-next` is checked against it, and an explicit counter with no
+successor (the maximum uint64) is refused.
+
+Started with `--profile NAME` (repeatable, at most 8, names of 1 to 32 letters,
+digits and `._@-`), the enclave serves exactly those profiles under its one
+key, each with its own counter state, and refuses a request or an inventory
+that names none or another. A profiled response carries a binding signature
+over the request (`backend.AttestedResponseBinding`) and a profiled inventory
+attests the profile-bound digest, so the proxy cannot move a request to another
+profile. The profile list is a start option of the measured image. All
+profiles' state is in the one sealed record.
 
 The enclave seals the highest issued counter, with the SHA-256 of the exact
 48-byte payload signed at it, with every signature it returns. A request at
@@ -229,10 +276,16 @@ response to its caller was lost. A commit error whose outcome is unknown, such
 as a connection lost before the store confirmed, may have recorded the number,
 and the retry is then refused the same way.
 
-The sealed state is versioned. A state of the previous version holds no
-payload hash; it still loads and allows no re-sign at its counter, so an equal
-counter is refused until a higher one is signed. A tampered or malformed
-state, a hash of the wrong length, or an unknown version refuses the reload.
+The sealed state is versioned. The current version holds one scope per profile
+(the unprofiled scope is named by the empty string). A state of version 2
+holds a counter and its payload hash, and one of version 1 holds a counter
+only; both still load as the unprofiled scope, and a version 1 state allows no
+re-sign at its counter, so an equal counter is refused until a higher one is
+signed. An enclave started with profiles refuses an older state, and any state
+that holds a profile it does not serve, because loading it would drop that
+counter at the next seal: write the envelope-only value back to the secret to
+start the profiles with empty state. A tampered or malformed state, a hash of
+the wrong length, or an unknown version refuses the reload.
 An enclave image that predates the current version refuses a current state,
 so returning to it after a signature needs the secret version written before
 the upgrade.
@@ -258,17 +311,9 @@ operational-certificate issue counter, including across replicas.
 is `file` or `postgres`. A `file` path must open a file-backed SQLite
 database; an in-memory one such as `:memory:` is refused.
 
-Two signer features are refused by design:
-
-- `chain_counter` requests. The signer sends these as `opcert-next`, which
-  accepts the same chain counter again so a KES rotation can reuse an issue
-  number. The enclave's counter only increases, so it never signs a second
-  certificate at an issue number it has already used (it repeats only the
-  identical payload, which yields the same signature). Send `issue_counter`
-  instead.
-- A backend `profile`. Nitro supports only the legacy unprofiled inventory
-  binding, so leave `profile` unset on a `nitro` backend; with it set, the
-  inventory request is refused and the backend does not load.
+`chain_counter` requests are sent as `opcert-next` and a backend `profile` is
+served, as described above. The proxy forwards the inventory profile and the
+enclave refuses a profile it does not serve.
 
 ## Reproducible EIF and PCR rotation
 

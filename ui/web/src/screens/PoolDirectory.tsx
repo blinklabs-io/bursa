@@ -141,11 +141,11 @@ export function PoolDirectory({ network, onDelegate }: PoolDirectoryProps) {
 
   return (
     <div className="pool-directory">
-      <Card title="Stake Pool Directory">
+      <Card title="Stake pool directory">
         <p className="helper-text">
-          Browse and search stake pools your embedded node has indexed — read
-          directly from the node. Names and tickers come from metadata your node
-          has fetched and hash-verified. Pool browsing contacts your local node only.
+          Browse and search stake pools your embedded node has indexed. Names and tickers
+          come from metadata your node has fetched and hash-verified. Pool browsing
+          contacts your local node only.
         </p>
 
         <div className="pool-directory-controls">

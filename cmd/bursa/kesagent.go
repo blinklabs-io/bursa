@@ -15,6 +15,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/sha256"
@@ -23,6 +24,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -41,6 +44,7 @@ import (
 	"github.com/blinklabs-io/bursa/internal/signer/watermark"
 	"github.com/blinklabs-io/bursa/internal/version"
 	"github.com/blinklabs-io/gouroboros/cbor"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 )
@@ -215,6 +219,11 @@ func runKesAgent(configFile string) int {
 		)
 		return 1
 	}
+	stagedKeyIdentity, err := loadStagedKeyIdentity(kc)
+	if err != nil {
+		logger.Error("invalid kes_agent staged-key attestation key", "error", err)
+		return 1
+	}
 	if kc.ServiceSocket == "" || kc.ControlSocket == "" {
 		logger.Error(
 			"kes_agent.service_socket and kes_agent.control_socket are required",
@@ -267,7 +276,7 @@ func runKesAgent(configFile string) int {
 		logger.Error("invalid kes_agent.store", "error", err)
 		return 1
 	}
-	sealer, keyPollInterval, err := kesAgentKeySealer(kc.Store)
+	sealer, keyPollInterval, err := kesAgentKeySealer(kc.Store, cfg.Age.RequirePostQuantum, logger)
 	if err != nil {
 		logger.Error("invalid kes_agent.store", "error", err)
 		return 1
@@ -282,9 +291,9 @@ func runKesAgent(configFile string) int {
 	if store != nil {
 		// Deferred before agent.Close, so it runs after it.
 		defer store.Close()
-		sharedGuard = store
+		sharedGuard = store.guard
 		if sealer != nil {
-			ks, err := openKesAgentKeyStore(store)
+			ks, err := store.openKeys()
 			if err != nil {
 				logger.Error("failed to open the shared KES key store", "error", err)
 				return 1
@@ -312,10 +321,10 @@ func runKesAgent(configFile string) int {
 	}
 	defer agent.Close()
 	if metricsSrv != nil {
-		// A nil *PostgresWatermark in the interface would not compare nil.
+		// A nil *kesAgentStore in the interface would not compare nil.
 		var pinger watermark.Pinger
 		if store != nil {
-			pinger = store
+			pinger = store.pinger
 		}
 		metricsSrv.Handler = kesAgentHealthMux(metricsSrv.Handler, pinger, agent)
 	}
@@ -346,6 +355,7 @@ func runKesAgent(configFile string) int {
 
 	var attestedLn net.Listener
 	var attestedCfg kesagent.AttestedServiceConfig
+	var tlsIdentity crypto.Signer
 	if kc.AttestedListenAddress != "" {
 		if kc.Mode != kesagent.ModeSign {
 			logger.Error("kes_agent.attested_listen_address requires sign mode")
@@ -354,17 +364,13 @@ func runKesAgent(configFile string) int {
 			return 1
 		}
 		var fingerprint string
-		var identity crypto.Signer
-		attestedLn, fingerprint, identity, err = attestedListener(kc)
+		attestedLn, fingerprint, tlsIdentity, err = attestedListener(kc)
 		if err != nil {
 			logger.Error("failed to open attested KES listener", "error", err)
 			_ = serviceLn.Close()
 			_ = controlLn.Close()
 			return 1
 		}
-		// Set before ServeControl starts, so every gen-staged-key reply the
-		// agent serves is attested.
-		agent.SetStagedKeyIdentity(identity)
 		attestedCfg, err = attestedServiceConfig(kc)
 		if err != nil {
 			logger.Error("invalid attested KES configuration", "error", err)
@@ -391,6 +397,12 @@ func runKesAgent(configFile string) int {
 			}
 		}
 	}
+
+	// Set before ServeControl starts, so every gen-staged-key reply the agent
+	// serves is attested.
+	agent.SetStagedKeyIdentity(
+		stagedKeyAttestationIdentity(stagedKeyIdentity, tlsIdentity),
+	)
 
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
@@ -496,11 +508,17 @@ func attestedServiceConfig(
 // a client CA is configured. For TLS it also returns the SHA-256 SPKI
 // fingerprint of the served certificate, which a client may pin, and the
 // certificate's private key, which signs staged-key attestations; both are
-// empty for plain TCP.
+// empty for plain TCP. With attested_require_hybrid_tls the listener offers
+// only X25519MLKEM768, so a client without it is refused.
 func attestedListener(
 	kc config.KESAgentConfig,
 ) (net.Listener, string, crypto.Signer, error) {
 	if kc.AttestedPlaintext {
+		if kc.AttestedRequireHybridTLS {
+			return nil, "", nil, errors.New(
+				"kes_agent.attested_require_hybrid_tls cannot be combined with attested_plaintext",
+			)
+		}
 		if kc.AttestedTLSCertFile != "" || kc.AttestedTLSKeyFile != "" ||
 			kc.AttestedClientCAFile != "" {
 			return nil, "", nil, errors.New(
@@ -546,6 +564,9 @@ func attestedListener(
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS13,
 	}
+	if kc.AttestedRequireHybridTLS {
+		tlsCfg.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	}
 	if kc.AttestedClientCAFile != "" {
 		caPEM, err := os.ReadFile(kc.AttestedClientCAFile)
 		if err != nil {
@@ -567,18 +588,98 @@ func attestedListener(
 	return tls.NewListener(ln, tlsCfg), fingerprint, identity, nil
 }
 
+// stagedKeyAttestationIdentity picks the key that signs staged-key
+// attestations: the configured ML-DSA-65 key when set, else the attested
+// listener's TLS key. Either may be nil.
+func stagedKeyAttestationIdentity(configured, tlsKey crypto.Signer) crypto.Signer {
+	if configured != nil {
+		return configured
+	}
+	return tlsKey
+}
+
+var errStagedKeySeedFormat = fmt.Errorf(
+	"the key file must hold %d hex characters (a %d-byte ML-DSA-65 seed)",
+	hex.EncodedLen(mldsa65.SeedSize), mldsa65.SeedSize,
+)
+
+// loadStagedKeyIdentity reads the optional ML-DSA-65 key that signs staged-key
+// attestations: the hex of its 32-byte FIPS 204 seed, in a private file. It
+// returns nil when none is configured, unless require_staged_key_attestation_key
+// is set, which refuses a missing key rather than leaving the attestation to
+// the classical TLS key.
+func loadStagedKeyIdentity(kc config.KESAgentConfig) (crypto.Signer, error) {
+	if kc.RequireStagedKeyAttestationKey {
+		if kc.Mode != kesagent.ModeSign {
+			return nil, errors.New(
+				"kes_agent.require_staged_key_attestation_key requires sign mode",
+			)
+		}
+		if kc.StagedKeyAttestationKeyFile == "" {
+			return nil, errors.New(
+				"kes_agent.require_staged_key_attestation_key requires kes_agent.staged_key_attestation_key_file",
+			)
+		}
+	}
+	if kc.StagedKeyAttestationKeyFile == "" {
+		return nil, nil
+	}
+	if kc.Mode != kesagent.ModeSign {
+		return nil, errors.New(
+			"kes_agent.staged_key_attestation_key_file requires sign mode",
+		)
+	}
+	raw, err := bursa.ReadSecretKeyFile(kc.StagedKeyAttestationKeyFile)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(raw)
+	// Decode in place from the file bytes: a string copy of the seed could
+	// not be wiped.
+	seedHex := bytes.TrimSpace(raw)
+	var seed [mldsa65.SeedSize]byte
+	defer clear(seed[:])
+	if len(seedHex) != hex.EncodedLen(mldsa65.SeedSize) {
+		return nil, errStagedKeySeedFormat
+	}
+	if _, err := hex.Decode(seed[:], seedHex); err != nil {
+		return nil, errStagedKeySeedFormat
+	}
+	_, sk := mldsa65.NewKeyFromSeed(&seed)
+	return sk, nil
+}
+
 // kesAgentStoreOpenTimeout bounds connecting to the shared guard store and
 // creating its tables at startup.
 const kesAgentStoreOpenTimeout = 30 * time.Second
+
+// kesAgentStore is an open shared guard store and what the agent needs of it.
+type kesAgentStore struct {
+	guard  kesagent.SharedGuardStore
+	pinger watermark.Pinger
+	// openKeys creates the sealed key table in the store's database and
+	// returns the key store over the same connection (pool or handle).
+	openKeys func() (kesagent.KeyStore, error)
+	closeFn  func()
+}
+
+// Close closes the store's database.
+func (s *kesAgentStore) Close() { s.closeFn() }
 
 // openKesAgentStore opens the shared guard store sc selects. It returns nil
 // for the file store, the default, where each profile keeps a guard file.
 func openKesAgentStore(
 	sc config.KESAgentStoreConfig,
-) (*watermark.PostgresWatermark, error) {
+) (*kesAgentStore, error) {
 	dsn, err := kesAgentStoreDSN(sc)
-	if err != nil || dsn == "" {
+	if err != nil {
 		return nil, err
+	}
+	if sc.Type == "sqlite" {
+		return openKesAgentSqliteStore(sc.Path)
+	}
+	if dsn == "" {
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
@@ -587,7 +688,107 @@ func openKesAgentStore(
 	defer cancel()
 	// NewPostgresWatermark refuses a non-loopback host without
 	// hostname-verified TLS (sslmode=verify-full).
-	return watermark.NewPostgresWatermark(ctx, dsn)
+	wm, err := watermark.NewPostgresWatermark(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &kesAgentStore{
+		guard:  wm,
+		pinger: wm,
+		openKeys: func() (kesagent.KeyStore, error) {
+			ctx, cancel := context.WithTimeout(
+				context.Background(),
+				kesAgentStoreOpenTimeout,
+			)
+			defer cancel()
+			return kesagent.NewPostgresKeyStore(ctx, wm.Pool())
+		},
+		closeFn: wm.Close,
+	}, nil
+}
+
+// openKesAgentSqliteStore opens the guard and key store in the SQLite file at
+// path. The file holds the slot guard and the sealed key, so a missing file is
+// created readable by its owner only and an existing one that group or other
+// can access is refused, as for other secret files. SQLite gives its -wal and
+// -shm files the main file's mode.
+func openKesAgentSqliteStore(path string) (*kesAgentStore, error) {
+	if err := ensurePrivateSecretFile(path); err != nil {
+		return nil, fmt.Errorf("kes_agent.store.path: %w", err)
+	}
+	wm, err := watermark.NewSqliteWatermark(path)
+	if err != nil {
+		return nil, fmt.Errorf("kes_agent.store.path: %w", err)
+	}
+	return &kesAgentStore{
+		guard:  wm,
+		pinger: wm,
+		openKeys: func() (kesagent.KeyStore, error) {
+			ctx, cancel := context.WithTimeout(
+				context.Background(),
+				kesAgentStoreOpenTimeout,
+			)
+			defer cancel()
+			return kesagent.NewSqliteKeyStore(ctx, wm.DB())
+		},
+		closeFn: func() { _ = wm.Close() },
+	}, nil
+}
+
+// sqliteSideFileSuffixes name the files SQLite keeps next to a database. They
+// hold database content, so an existing one is checked like the database.
+var sqliteSideFileSuffixes = []string{"-wal", "-shm", "-journal"}
+
+// ensurePrivateSecretFile creates path with owner-only access when it is
+// missing. A file that exists, and any SQLite side file next to it, must be a
+// regular file, not a symlink, with no group or other access.
+func ensurePrivateSecretFile(path string) error {
+	for _, suffix := range sqliteSideFileSuffixes {
+		if err := checkExistingPrivateFile(path + suffix); err != nil &&
+			!errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	err := checkExistingPrivateFile(path)
+	if err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := bursa.CreateSecretKeyFile(path)
+	if err == nil {
+		return f.Close()
+	}
+	if errors.Is(err, fs.ErrExist) {
+		// Created by someone else since the check; hold it to the same rules.
+		return checkExistingPrivateFile(path)
+	}
+	return err
+}
+
+// checkExistingPrivateFile refuses path unless it is a regular file, not a
+// symlink, that only its owner can access. It looks at the path without
+// opening it, so a FIFO or device cannot block it, and returns an error
+// wrapping fs.ErrNotExist when there is no such path.
+func checkExistingPrivateFile(path string) error {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !linfo.Mode().IsRegular() {
+		return fmt.Errorf("%q is not a regular file (mode %s)", path, linfo.Mode())
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close() //nolint:errcheck // read-only handle
+	finfo, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(linfo, finfo) {
+		return fmt.Errorf("%q changed while it was being checked", path)
+	}
+	return bursa.CheckSecretFilePermissions(f)
 }
 
 // defaultKesAgentKeyPollInterval is kes_agent.store.key_poll_interval when
@@ -598,6 +799,8 @@ const defaultKesAgentKeyPollInterval = 10 * time.Second
 // age sealer and poll interval, or a nil sealer when the key is not shared.
 func kesAgentKeySealer(
 	sc config.KESAgentStoreConfig,
+	requirePostQuantum bool,
+	logger *slog.Logger,
 ) (*kesagent.KeySealer, time.Duration, error) {
 	if len(sc.AgeRecipients) == 0 && sc.AgeIdentityFile == "" {
 		if sc.KeyPollInterval != "" {
@@ -607,9 +810,9 @@ func kesAgentKeySealer(
 		}
 		return nil, 0, nil
 	}
-	if sc.Type != "postgres" {
+	if sc.Type != "postgres" && sc.Type != "sqlite" {
 		return nil, 0, errors.New(
-			"kes_agent.store.age_recipients and age_identity_file need kes_agent.store.type \"postgres\"",
+			"kes_agent.store.age_recipients and age_identity_file need kes_agent.store.type \"postgres\" or \"sqlite\"",
 		)
 	}
 	if len(sc.AgeRecipients) == 0 || sc.AgeIdentityFile == "" {
@@ -630,40 +833,33 @@ func kesAgentKeySealer(
 		}
 		poll = d
 	}
-	sealer, err := kesagent.NewKeySealer(sc.AgeRecipients, sc.AgeIdentityFile)
+	sealer, err := kesagent.NewKeySealer(
+		sc.AgeRecipients,
+		sc.AgeIdentityFile,
+		requirePostQuantum,
+		logger,
+	)
 	if err != nil {
 		return nil, 0, err
 	}
 	return sealer, poll, nil
 }
 
-// openKesAgentKeyStore creates the sealed key table in the shared guard
-// store's database and returns the key store over the same connection pool.
-func openKesAgentKeyStore(
-	store *watermark.PostgresWatermark,
-) (*kesagent.PostgresKeyStore, error) {
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		kesAgentStoreOpenTimeout,
-	)
-	defer cancel()
-	return kesagent.NewPostgresKeyStore(ctx, store.Pool())
-}
-
 // validateKesAgentStoreGuards refuses a profile guard file when sc names the
-// shared PostgreSQL store, which replaces it. kesagent.New refuses the same
+// PostgreSQL or SQLite store, which replaces it. kesagent.New refuses the same
 // combination; checking it here does so before the store is opened.
 func validateKesAgentStoreGuards(
 	sc config.KESAgentStoreConfig,
 	profiles []kesagent.ProfileConfig,
 ) error {
-	if sc.Type != "postgres" {
+	if sc.Type != "postgres" && sc.Type != "sqlite" {
 		return nil
 	}
 	for _, p := range profiles {
 		if p.GuardPath != "" {
 			return fmt.Errorf(
-				"kes_agent.store \"postgres\" replaces guard_file; leave it unset for profile %q",
+				"kes_agent.store %q replaces guard_file; leave it unset for profile %q",
+				sc.Type,
 				p.Name,
 			)
 		}
@@ -672,13 +868,46 @@ func validateKesAgentStoreGuards(
 }
 
 // kesAgentStoreDSN validates sc and returns the PostgreSQL connection string
-// it names, or "" for the file store.
+// it names, or "" for the file and sqlite stores, which have none.
 func kesAgentStoreDSN(sc config.KESAgentStoreConfig) (string, error) {
+	if sc.Path != "" && sc.Type != "sqlite" {
+		return "", errors.New(
+			"kes_agent.store.path is set but kes_agent.store.type is not \"sqlite\"",
+		)
+	}
+	// The SQLite DSN is path plus "?_pragma=...", and SQLite drops everything
+	// from the first "?" of such a DSN, so the file it opens would not be the
+	// file named here.
+	if strings.Contains(sc.Path, "?") {
+		return "", fmt.Errorf(
+			"kes_agent.store.path must not contain \"?\", got %q",
+			sc.Path,
+		)
+	}
 	switch sc.Type {
 	case "", "file":
 		if sc.DSNEnv != "" {
 			return "", errors.New(
 				"kes_agent.store.dsn_env is set but kes_agent.store.type is not \"postgres\"",
+			)
+		}
+		return "", nil
+	case "sqlite":
+		if sc.DSNEnv != "" {
+			return "", errors.New(
+				"kes_agent.store.dsn_env is set but kes_agent.store.type is not \"postgres\"",
+			)
+		}
+		if sc.Path == "" {
+			return "", errors.New(
+				"kes_agent.store.type \"sqlite\" requires kes_agent.store.path",
+			)
+		}
+		// An in-memory database would lose the guard and the key on restart.
+		if sc.Path == ":memory:" || strings.HasPrefix(sc.Path, "file:") {
+			return "", fmt.Errorf(
+				"kes_agent.store.path must be a file path, got %q",
+				sc.Path,
 			)
 		}
 		return "", nil
@@ -698,7 +927,7 @@ func kesAgentStoreDSN(sc config.KESAgentStoreConfig) (string, error) {
 		return dsn, nil
 	default:
 		return "", fmt.Errorf(
-			"kes_agent.store.type must be \"file\" or \"postgres\", got %q",
+			"kes_agent.store.type must be \"file\", \"postgres\" or \"sqlite\", got %q",
 			sc.Type,
 		)
 	}
@@ -711,6 +940,11 @@ func kesAgentProfiles(
 ) ([]kesagent.ProfileConfig, error) {
 	if err := validateRemoteClientTransport(kc); err != nil {
 		return nil, err
+	}
+	if kc.AttestedRequireHybridTLS && kc.AttestedListenAddress == "" {
+		return nil, errors.New(
+			"kes_agent.attested_require_hybrid_tls requires kes_agent.attested_listen_address",
+		)
 	}
 	if len(kc.Profiles) == 0 {
 		p, err := kesAgentProfile(config.KESAgentProfileConfig{

@@ -84,7 +84,9 @@ func RunTxSign(
 		return err
 	}
 	if outFile == "" {
-		fmt.Print(out)
+		if err := printStdout(out); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -117,7 +119,9 @@ func RunTxWitness(txFile, signingKeyFile, outFile, era string) error {
 		return err
 	}
 	if outFile == "" {
-		fmt.Print(out)
+		if err := printStdout(out); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -161,7 +165,9 @@ func RunTxAssemble(
 		return err
 	}
 	if outFile == "" {
-		fmt.Print(out)
+		if err := printStdout(out); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -175,7 +181,9 @@ func RunTxId(txFile string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(id)
+	if err := printlnStdout(id); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -232,7 +240,9 @@ func RunTxDecode(
 	if err != nil {
 		return err
 	}
-	fmt.Println(string(enc))
+	if err := printlnStdout(string(enc)); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -364,7 +374,9 @@ func RunTxBuild(
 		return err
 	}
 	if outFile == "" {
-		fmt.Print(out)
+		if err := printStdout(out); err != nil {
+			return err
+		}
 	}
 	return nil
 }

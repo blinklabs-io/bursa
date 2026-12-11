@@ -163,6 +163,18 @@ func shutdownSignerServers(
 	return nil
 }
 
+// newSignerCallerACL builds the caller ACL from signer.callers and applies
+// signer.require_mldsa65_staged_key_attestation to it.
+func newSignerCallerACL(sc config.SignerConfig) (*api.CallerACL, error) {
+	grants, err := signer.BuildCallerACL(sc.Callers)
+	if err != nil {
+		return nil, err
+	}
+	acl := api.NewCallerACL(grants)
+	acl.SetRequireMLDSA65Attestation(sc.RequireMLDSA65StagedKeyAttestation)
+	return acl, nil
+}
+
 func newSignerHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
@@ -173,6 +185,30 @@ func newSignerHTTPServer(addr string, handler http.Handler) *http.Server {
 		// the headers have been received.
 		ReadTimeout: signerReadTimeout,
 	}
+}
+
+// TLS 1.3 is a precondition for Go's X25519MLKEM768 hybrid key exchange, which
+// CurvePreferences left unset enables by default. It does not guarantee it: a
+// TLS 1.3 client without ML-KEM support still negotiates a classical exchange.
+// signer.require_hybrid_tls offers only the hybrid group, which refuses such a
+// client.
+func newSignerTLSConfig(cfg config.SignerConfig) *tls.Config {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	if cfg.RequireHybridTLS {
+		tlsCfg.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	}
+	return tlsCfg
+}
+
+// validateSignerHybridTLS refuses require_hybrid_tls on a plaintext listener,
+// where the setting would have nothing to enforce.
+func validateSignerHybridTLS(cfg config.SignerConfig) error {
+	if cfg.RequireHybridTLS && cfg.TLSCertFile == "" && cfg.TLSKeyFile == "" {
+		return errors.New(
+			"signer.require_hybrid_tls requires signer.tls_cert_file and signer.tls_key_file",
+		)
+	}
+	return nil
 }
 
 func newSignerMux(signerHandler, healthHandler http.Handler) *http.ServeMux {
@@ -208,8 +244,11 @@ resolve to a single caller identity fed to the signer.callers ACL):
                       Caller is derived from the verified client certificate
                       (first URI SAN, else first DNS SAN, else CN). Requires
                       server TLS. Takes precedence over the other modes.
-  Request signing     signer.authorized_keys (caller + ed25519_pubkey_hex). The
-                      client signs METHOD|PATH|sha256(body)|timestamp|nonce and
+  Request signing     signer.authorized_keys (caller + optional algorithm
+                      ed25519|mldsa65, default ed25519, + public_key_hex; the
+                      legacy ed25519_pubkey_hex field still works for Ed25519
+                      keys). The client signs
+                      METHOD|PATH|sha256(body)|timestamp|nonce and
                       sends X-Bursa-{Signature,Timestamp,Nonce,Key}. Rejected
                       outside signer.request_sign_skew_seconds (default 60) or on
                       a reused (key,nonce). Caller is the named key.
@@ -299,7 +338,7 @@ key.`,
 				logger.Error("invalid signer.authorized_keys", "error", err)
 				os.Exit(1)
 			}
-			aclMap, err := signer.BuildCallerACL(cfg.Signer.Callers)
+			acl, err := newSignerCallerACL(cfg.Signer)
 			if err != nil {
 				logger.Error("invalid signer.callers", "error", err)
 				os.Exit(1)
@@ -316,7 +355,6 @@ key.`,
 				logger.Error("invalid signer.policy_hook_url", "error", err)
 				os.Exit(1)
 			}
-			acl := api.NewCallerACL(aclMap)
 			if !acl.Restricted() {
 				logger.Warn(
 					"no signer.callers configured; any valid token may use any configured key",
@@ -455,7 +493,11 @@ key.`,
 					cfg.Signer.RequestSignSkewSeconds,
 				) * time.Second
 				srv.SetRequestSigningAuthenticator(
-					api.NewRequestSigningAuthenticator(authorizedKeys, skew),
+					api.NewRequestSigningAuthenticator(
+						nil,
+						skew,
+						api.WithVerifiers(authorizedKeys),
+					),
 				)
 			}
 
@@ -484,6 +526,10 @@ key.`,
 				)
 				os.Exit(1)
 			}
+			if err := validateSignerHybridTLS(cfg.Signer); err != nil {
+				logger.Error(err.Error())
+				os.Exit(1)
+			}
 			// mTLS verifies client certs during the TLS handshake, so it needs
 			// server TLS enabled.
 			if hasMTLS && !tlsConfigured {
@@ -505,7 +551,7 @@ key.`,
 			}
 			httpServer := newSignerHTTPServer(addr, mux)
 			if tlsConfigured {
-				tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+				tlsCfg := newSignerTLSConfig(cfg.Signer)
 				if hasMTLS {
 					pool, err := api.LoadClientCAPool(cfg.Signer.ClientCACert)
 					if err != nil {

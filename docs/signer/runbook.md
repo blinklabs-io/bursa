@@ -83,20 +83,32 @@ a `signer.callers[].subject` to scope keys per client identity.
 
 ### Authorized-keys request signing
 
-`signer.authorized_keys` registers Ed25519 public keys allowed to authenticate
-by signing each request. Each entry is `{caller, ed25519_pubkey_hex}` (the
-pubkey is the hex-encoded 32 bytes). The client signs the canonical string
+`signer.authorized_keys` registers public keys allowed to authenticate by
+signing each request. Each entry is `{caller, algorithm, public_key_hex}`:
+
+| `algorithm` | Key (`public_key_hex`) | Signature |
+|-------------|------------------------|-----------|
+| `ed25519` (default when omitted) | hex of the 32-byte public key | 64 bytes |
+| `mldsa65` (ML-DSA-65, FIPS 204, post-quantum) | hex of the 1952-byte packed public key | 3309 bytes |
+
+For `ed25519` the legacy `ed25519_pubkey_hex` field is still accepted in place
+of `public_key_hex`; set only one. `ed25519_pubkey_hex` is rejected with
+`mldsa65`. An unknown algorithm or a key of the wrong size or encoding fails
+boot, naming the field. ML-DSA-65 signatures use an empty context string.
+Each caller is bound to its registered algorithm, and the signature header
+length is checked against it before the request body is read. The client signs
+the canonical string
 
 ```
 METHOD | PATH | HEX(SHA-256(body)) | TIMESTAMP | NONCE
 ```
 
-(fields joined by a literal `|`) with its Ed25519 private key and sends:
+(fields joined by a literal `|`) with its private key and sends:
 
 | Header | Value |
 |--------|-------|
 | `X-Bursa-Key` | the `caller` naming the authorized key |
-| `X-Bursa-Signature` | lower-case hex of the 64-byte Ed25519 signature |
+| `X-Bursa-Signature` | lower-case hex of the detached signature (64 bytes Ed25519, 3309 bytes ML-DSA-65) |
 | `X-Bursa-Timestamp` | Unix seconds (decimal) used in the canonical string |
 | `X-Bursa-Nonce` | a client-unique value per request |
 
@@ -154,18 +166,40 @@ listed. An attestation that is present but malformed, over another key or pool,
 from an unpinned agent or with a bad signature is refused with an error naming
 the reason, even when the KES key is also listed.
 
-The pin is the agent's `server_spki_sha256`, logged at startup. A signer
+The pin is the agent's `server_spki_sha256`, logged at startup, or, for an
+agent with an ML-DSA-65 `staged_key_attestation_key_file`, the
+`attestation_spki_sha256` printed by `bursa kes-agent control gen-staged-key`
+(see [Post-quantum identity key](kes-agent.md#post-quantum-identity-key)). A signer
 refuses a config with a pin that is not 64 hex characters, a duplicate pin for
 one cold key, or an opcert entry with neither `kes_vkeys` nor `kes_agents`.
 An attestation proves which agent generated the key, not that the caller is
 entitled to the cold key; the caller grant still decides that.
 
+Set `signer.require_mldsa65_staged_key_attestation: true` (env
+`SIGNER_REQUIRE_MLDSA65_STAGED_KEY_ATTESTATION`) to accept only ML-DSA-65
+attestations. A request carrying a classical (ed25519, ECDSA, RSA)
+attestation is then refused with 403 and `opcert attestation refused:
+attestation is not signed by an ML-DSA-65 key`, even from a pinned agent and
+even when the KES key is also listed in `kes_vkeys`. A request without an
+attestation is still decided by its `kes_vkeys` grant. It defaults to false.
+
 ## 4. TLS
 
 The signer serves server-side TLS when both `tls_cert_file` and `tls_key_file`
-are set (TLS 1.2 minimum). A non-loopback listen address without TLS is refused
-at boot. Loopback listeners may run plaintext (for local development or when a
-co-located proxy terminates TLS).
+are set. A non-loopback listen address without TLS is refused at boot. Loopback
+listeners may run plaintext (for local development or when a co-located proxy
+terminates TLS).
+
+TLS 1.3 is required; a client or proxy limited to TLS 1.2 fails the handshake.
+Go prefers a mutually supported hybrid key exchange group and uses a classical
+group when no hybrid group is shared. When a proxy terminates TLS, its own
+settings decide the version and key exchange clients get.
+
+Set `signer.require_hybrid_tls: true` (env `SIGNER_REQUIRE_HYBRID_TLS`) to offer
+only the hybrid X25519MLKEM768 group, so a client without it is refused instead
+of negotiating a classical exchange. It requires `tls_cert_file` and
+`tls_key_file`, and boot fails without them. A proxy that terminates TLS in
+front of the signer breaks it. The default is off.
 
 For mutual TLS, set `signer.client_ca_cert` and optionally
 `signer.require_client_cert` as described under
