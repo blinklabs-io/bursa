@@ -100,7 +100,7 @@ createServer(async (req, res) => {
   if (path === '/wallet/pools') {
     const query = (url.searchParams.get('q') || '').toLowerCase();
     const sort = url.searchParams.get('sort');
-    const found = pools.filter(p => [p.pool_id, p.metadata?.name, p.metadata?.ticker].some(value => value?.toLowerCase().includes(query)));
+    const found = pools.filter(p => [p.pool_id, p.hex, ...(p.metadata?.verified_by_node ? [p.metadata.name, p.metadata.ticker] : [])].some(value => value?.toLowerCase().includes(query)));
     const key = p => sort === 'pool_id' ? p.pool_id : (p.metadata?.[sort === 'name' ? 'name' : 'ticker'] || '\uffff');
     found.sort((a, b) => key(a).localeCompare(key(b)));
     return json({ pools: found, total: found.length, page: 1, count: 50 });

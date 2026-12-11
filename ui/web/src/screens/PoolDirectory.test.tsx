@@ -107,8 +107,11 @@ test("shows node-verified names and tickers with the authoritative pool ID", asy
   expect(screen.getByText("ALP")).toBeInTheDocument();
   expect(screen.getByText("Verified by your node")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: `Copy pool id ${POOL_A.pool_id}` })).toBeInTheDocument();
+  const details = screen.getByText("About ALP").closest("details");
+  expect(details).not.toHaveAttribute("open");
   fireEvent.click(screen.getByText("About ALP"));
-  expect(screen.getByText("Pool website")).toHaveAttribute("href", "https://pool.example");
+  expect(details).toHaveAttribute("open");
+  expect(screen.getByRole("link", { name: "Pool website" })).toHaveAttribute("href", "https://pool.example");
 });
 
 test("keeps the pool ID fallback when metadata has not been verified", async () => {
@@ -130,11 +133,15 @@ test("sorts by name through the server so pagination stays consistent", async ()
 test("retries a failed directory read without changing the search", async () => {
   const read = vi.spyOn(client, "getPoolDirectory").mockRejectedValueOnce(new client.ApiError(503, "node not ready")).mockResolvedValue(directory([POOL_A]));
   render(<PoolDirectory network="preview" />);
+  fireEvent.change(screen.getByLabelText(/search by pool id/i), { target: { value: "alp" } });
   await screen.findByRole("alert");
-  expect(screen.queryByText("No pools found.")).not.toBeInTheDocument();
+  expect(read).toHaveBeenLastCalledWith({ q: "alp", page: 1, sort: "ticker" });
+  expect(screen.queryByText("No pools match your search.")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Retry pool directory" }));
   expect(await screen.findByText("5.0%")).toBeInTheDocument();
-  expect(read).toHaveBeenLastCalledWith({ q: "", page: 1, sort: "ticker" });
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenLastCalledWith({ q: "alp", page: 1, sort: "ticker" });
+  expect(screen.getByLabelText(/search by pool id/i)).toHaveValue("alp");
 });
 
 test("failed searches remove stale pool identities and delegation actions", async () => {
