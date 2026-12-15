@@ -883,13 +883,13 @@ func NewHandler(
 		)
 	}
 
-	// bindActive pushes the active wallet's read-only account onto the read and
-	// spend services so existing endpoints operate on it. Called after unlock,
-	// activate, and add.
 	// bindMu serializes every rebind and clear. Each one touches the connector,
 	// wallet, spend and pool services in sequence; two interleaved could leave
 	// the services on one wallet and the connector identity on another.
 	var bindMu sync.Mutex
+	// bindActive pushes the active wallet's read-only account onto the read and
+	// spend services so existing endpoints operate on it. Called after unlock,
+	// activate, and add.
 	bindActive := func(w vault.WalletMeta) {
 		// Bind the wallet's ACTIVE account (multi-account selection), not merely
 		// the canonical index-0 account, so reads/spends follow the switch.
