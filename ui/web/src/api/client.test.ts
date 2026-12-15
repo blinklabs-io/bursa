@@ -14,6 +14,7 @@ import {
   revealSurvey,
   resolveHandleExternal,
   setExternalHandleLookup,
+  getPoolDirectory,
 } from "./client";
 
 function mockFetch(status: number, body: unknown) {
@@ -26,6 +27,12 @@ function mockFetch(status: number, body: unknown) {
   globalThis.fetch = fn as unknown as typeof fetch;
   return fn;
 }
+
+test("pool directory serializes sorting with search and pagination", async () => {
+  const fetch = mockFetch(200, { pools: [], total: 0, page: 2, count: 10 });
+  await getPoolDirectory({ q: "ALP & co", page: 2, count: 10, sort: "name" });
+  expect(lastRequest(fetch)).toEqual({ url: "/wallet/pools?q=ALP+%26+co&page=2&count=10&sort=name", method: "GET", body: undefined });
+});
 
 // lastRequest returns the (url, init) the mocked fetch was called with, so a
 // test can assert the endpoint, HTTP method, and serialized body actually sent

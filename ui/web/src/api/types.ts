@@ -276,7 +276,20 @@ export interface PoolInfo {
   fixed_cost: string;
   margin_cost: number;
   live_saturation: number;
+  metadata?: PoolMetadata | null;
 }
+
+export interface PoolMetadata {
+  url?: string;
+  hash?: string;
+  name?: string;
+  ticker?: string;
+  description?: string;
+  homepage?: string;
+  verified_by_node: boolean;
+}
+
+export type PoolSort = "ticker" | "name" | "pool_id";
 
 // PoolDirectoryResponse mirrors GET /wallet/pools: one page of the node's
 // stake-pool directory (from /pools/extended) plus the total number of pools
