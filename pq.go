@@ -491,7 +491,7 @@ func ParsePQVRFVerificationKeyFile(kf KeyFile) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if dec.Alg != pqcrypto.AlgLaV128 {
+	if dec.Alg != pqcrypto.AlgLaV128FS {
 		return nil, fmt.Errorf("%s is not a VRF key", dec.Alg)
 	}
 	return obj, nil
@@ -504,7 +504,7 @@ func PQVRFVerificationKeyFile(vkeyObject []byte) (KeyFile, error) {
 	if err != nil {
 		return KeyFile{}, err
 	}
-	if dec.Alg != pqcrypto.AlgLaV128 {
+	if dec.Alg != pqcrypto.AlgLaV128FS {
 		return KeyFile{}, fmt.Errorf("%s is not a VRF key", dec.Alg)
 	}
 	return pqKeyFile(
