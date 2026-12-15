@@ -124,7 +124,7 @@ func TestSignHeaderRefusesUntypedOrMismatchedRequests(t *testing.T) {
 	}{
 		{name: "arbitrary bytes", reason: "unexpected", raw: func([]byte) []byte { return []byte("not a header") }},
 		{name: "empty message", reason: "EOF", raw: func([]byte) []byte { return nil }},
-		{name: "a different CBOR structure", reason: "cbor", raw: func([]byte) []byte {
+		{name: "a different CBOR structure", reason: "array elements", raw: func([]byte) []byte {
 			b, _ := cbor.Encode([]any{uint64(1), "x"})
 			return b
 		}},
