@@ -132,7 +132,7 @@ export function PoolDirectory({ network, onDelegate }: PoolDirectoryProps) {
 
   const rows = pools.map((p) => {
     return {
-      pool: <PoolIdentity pool={p} network={network} />,
+      pool: <PoolIdentity key={p.pool_id} pool={p} network={network} />,
       margin: pct(p.margin_cost),
       fixed_cost: formatAda(p.fixed_cost),
       active_stake: formatAda(p.active_stake),
@@ -146,7 +146,7 @@ export function PoolDirectory({ network, onDelegate }: PoolDirectoryProps) {
               Delegate
             </Button>
           )}
-          <CopyButton value={p.pool_id} aria-label={`Copy pool id ${p.pool_id}`} />
+          <CopyButton key={p.pool_id} value={p.pool_id} aria-label={`Copy pool id ${p.pool_id}`} />
         </span>
       ),
     };

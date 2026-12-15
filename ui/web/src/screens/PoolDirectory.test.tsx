@@ -156,10 +156,15 @@ test("failed searches remove stale pool identities and delegation actions", asyn
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
 
-test("renders metadata text safely and keeps unsafe website schemes inert", async () => {
-  vi.spyOn(client, "getPoolDirectory").mockResolvedValue(directory([{ ...POOL_A, metadata: { name: "<script>pool</script>", ticker: "SAFE", description: "text", homepage: "javascript:alert(1)", verified_by_node: true } }]));
+test.each([
+  "javascript:alert(1)",
+  "ftp://pool.example",
+  "https://user:secret@pool.example",
+])("renders metadata as text and offers no website link for %s", async (homepage) => {
+  vi.spyOn(client, "getPoolDirectory").mockResolvedValue(directory([{ ...POOL_A, metadata: { name: "<script>pool</script>", ticker: "SAFE", description: "text", homepage, verified_by_node: true } }]));
   render(<PoolDirectory network="preview" />);
   expect(await screen.findByText("<script>pool</script>")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("About SAFE"));
   expect(screen.queryByText("Pool website")).not.toBeInTheDocument();
 });
 
@@ -209,4 +214,35 @@ test("opens the pool website in a new browser tab when there is no desktop bridg
 
   expect(preventDefault).toHaveBeenCalled();
   expect(openSpy).toHaveBeenCalledWith("https://pool.example", "_blank", "noopener,noreferrer");
+});
+
+// Table keys its rows by position, so without a key per pool the native
+// <details> element in a row would stay open for whichever pool lands there
+// after a sort or a search.
+test("an expanded pool does not leave the next pool in its row expanded", async () => {
+  const betaPool: PoolInfo = {
+    ...POOL_B,
+    metadata: {
+      name: "Beta Pool",
+      ticker: "BETA",
+      description: "Second pool",
+      homepage: "https://beta.example",
+      hash: "cd".repeat(32),
+      url: "https://beta.example/meta.json",
+      verified_by_node: true,
+    },
+  };
+  const read = vi.spyOn(client, "getPoolDirectory").mockResolvedValue(directory([VERIFIED_POOL, betaPool]));
+  render(<PoolDirectory network="preview" />);
+  fireEvent.click(await screen.findByText("About ALP"));
+  expect(screen.getByText("About ALP").closest("details")).toHaveAttribute("open");
+
+  read.mockResolvedValue(directory([betaPool, VERIFIED_POOL]));
+  fireEvent.change(screen.getByLabelText("Sort pools"), { target: { value: "name" } });
+  await waitFor(() => {
+    const firstPoolRow = screen.getAllByRole("row")[1];
+    expect(firstPoolRow).toHaveTextContent("Beta Pool");
+  });
+
+  expect(screen.getByText("About BETA").closest("details")).not.toHaveAttribute("open");
 });

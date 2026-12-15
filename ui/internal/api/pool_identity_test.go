@@ -13,7 +13,7 @@ func TestPoolDirectoryIdentitySearchAndSort(t *testing.T) {
 		{PoolID: "pool1unknown"},
 		{PoolID: "pool1z", Metadata: &chain.PoolMetadata{Name: "Zebra Pool", Ticker: "ZEBRA", VerifiedByNode: true}},
 		{PoolID: "pool1a", Metadata: &chain.PoolMetadata{Name: "Alpine Pool", Ticker: "ALP", VerifiedByNode: true}},
-		{PoolID: "pool1spoof", Metadata: &chain.PoolMetadata{Name: "Zebra Spoof", Ticker: "ZEBRA"}},
+		{PoolID: "pool1spoof", Metadata: &chain.PoolMetadata{Name: "Alpine Spoof", Ticker: "ZEBRA"}},
 	}
 	lookup := &fakeLookup{pools: pools}
 	h := NewHandler(testSessionToken, readyStatuser(), &fakeVault{}, &fakeWallet{}, &fakeSpender{}, &fakeSettings{}, &fakeContacts{}, lookup, &fakePoolOps{}, nil, &fakeMultiSig{}, "preview", http.NotFoundHandler())

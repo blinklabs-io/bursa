@@ -53,6 +53,12 @@ func TestPoolsKeepsUnverifiedMetadataOutOfIdentity(t *testing.T) {
 		`{"name":"Untrusted Name","ticker":"FAKE","verified_by_node":true}`,
 		`{` + anchor + `,"name":[],"ticker":"FAKE"}`,
 		`{` + anchor + `,"name":"` + strings.Repeat("x", 51) + `","ticker":"FAKE","description":"text","homepage":"https://pool.example"}`,
+		`{` + anchor + `,"name":"","ticker":"FAKE","description":"text","homepage":"https://pool.example"}`,
+		`{` + anchor + `,"name":"Untrusted Name","ticker":"AB","description":"text","homepage":"https://pool.example"}`,
+		`{` + anchor + `,"name":"Untrusted Name","ticker":"TOOLNG","description":"text","homepage":"https://pool.example"}`,
+		`{` + anchor + `,"name":"Untrusted Name","ticker":"FAKE","description":"` + strings.Repeat("x", 256) + `","homepage":"https://pool.example"}`,
+		`{` + anchor + `,"name":"Untrusted Name","ticker":"FAKE","description":"text","homepage":"https://pool.example/` + strings.Repeat("x", 500) + `"}`,
+		`{` + anchor + fields + `,"padding":"` + strings.Repeat("x", 4096) + `"}`,
 	} {
 		t.Run(metadata, func(t *testing.T) {
 			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -70,14 +76,44 @@ func TestPoolsKeepsUnverifiedMetadataOutOfIdentity(t *testing.T) {
 	}
 }
 
-func TestPoolMetadataDropsUnsafeHomepage(t *testing.T) {
-	var metadata PoolMetadata
-	err := json.Unmarshal([]byte(`{"url":"https://pool.example/meta.json","hash":"`+strings.Repeat("ab", 32)+`","name":"Example","ticker":"EXMPL","description":"text","homepage":"javascript:alert(1)"}`), &metadata)
-	if err != nil {
-		t.Fatal(err)
+// A homepage the wallet will not link to is dropped on its own. The verified
+// name and ticker stay, because the node did verify the document.
+func TestPoolMetadataKeepsOnlyPlainWebHomepages(t *testing.T) {
+	for _, tc := range []struct{ homepage, want string }{
+		{"https://pool.example", "https://pool.example"},
+		{"http://pool.example/about", "http://pool.example/about"},
+		{"javascript:alert(1)", ""},
+		{"ftp://pool.example", ""},
+		{"https://user:secret@pool.example", ""},
+		{"https://", ""},
+		{"not a url", ""},
+	} {
+		t.Run(tc.homepage, func(t *testing.T) {
+			var metadata PoolMetadata
+			document := `{"url":"https://pool.example/meta.json","hash":"` + strings.Repeat("ab", 32) +
+				`","name":"Example","ticker":"EXMPL","description":"text","homepage":"` + tc.homepage + `"}`
+			if err := json.Unmarshal([]byte(document), &metadata); err != nil {
+				t.Fatal(err)
+			}
+			if !metadata.VerifiedByNode || metadata.Name != "Example" || metadata.Homepage != tc.want {
+				t.Fatalf("metadata = %+v, want homepage %q", metadata, tc.want)
+			}
+		})
 	}
-	if !metadata.VerifiedByNode || metadata.Homepage != "" {
-		t.Fatalf("metadata = %+v", metadata)
+}
+
+func TestPoolMetadataAcceptsFieldsAtTheirLimits(t *testing.T) {
+	for _, ticker := range []string{"ABC", "ABCDE"} {
+		var metadata PoolMetadata
+		document := `{"url":"https://pool.example/meta.json","hash":"` + strings.Repeat("ab", 32) +
+			`","name":"` + strings.Repeat("n", 50) + `","ticker":"` + ticker +
+			`","description":"` + strings.Repeat("d", 255) + `","homepage":"https://pool.example"}`
+		if err := json.Unmarshal([]byte(document), &metadata); err != nil {
+			t.Fatal(err)
+		}
+		if !metadata.VerifiedByNode || metadata.Ticker != ticker {
+			t.Fatalf("ticker %q at the limit was rejected: %+v", ticker, metadata)
+		}
 	}
 }
 

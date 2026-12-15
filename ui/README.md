@@ -244,8 +244,9 @@ its off-chain fetcher checks the raw document's blake2b-256 against the pool's
 registered hash and validates the pool schema before exposing those fields.
 Bursa trusts that node result; it does not independently fetch or re-hash the
 document. Pending, failed, incomplete and malformed metadata use the pool ID
-fallback. A homepage that is not a plain `http` or `https` URL is dropped on
-its own; the verified name and ticker still show. A hash proves the document matches its registered anchor, rather
+fallback. A homepage that is not an `http` or `https` URL, has no host, or
+includes credentials is dropped on its own; the verified name and ticker still
+show. A hash proves the document matches its registered anchor, rather
 than endorsing the operator's claims.
 
 The wallet introduces no outbound metadata fetcher, database dependency or
