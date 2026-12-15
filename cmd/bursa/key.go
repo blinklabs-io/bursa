@@ -71,6 +71,9 @@ Examples:
 		keyCommitteeColdCommand(),
 		keyCommitteeHotCommand(),
 		keyBLSCommand(),
+		keyPQCommand(),
+		keyPQHashCommand(),
+		keyPQAddressCommand(),
 		keyEncryptCommand(),
 		keyDecryptCommand(),
 	)

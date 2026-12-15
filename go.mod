@@ -1,6 +1,6 @@
 module github.com/blinklabs-io/bursa
 
-go 1.26.11
+go 1.27.4
 
 require (
 	cloud.google.com/go/kms v1.37.0

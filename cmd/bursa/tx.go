@@ -30,6 +30,7 @@ func txCommand() *cobra.Command {
 	}
 	cmd.AddCommand(
 		txSignCommand(),
+		txSignPQCommand(),
 		txWitnessCommand(),
 		txAssembleCommand(),
 		txIdCommand(),
