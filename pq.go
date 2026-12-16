@@ -520,11 +520,21 @@ func DerivePQKES(
 	rootKey bip32.XPrv,
 	account, index uint32,
 ) (*kes.SumSecretKey, []byte, error) {
+	return DerivePQKESWith(kes.Sum6FNDSA512, rootKey, account, index)
+}
+
+// DerivePQKESWith is DerivePQKES for a chosen KES scheme. The seed does not
+// depend on the scheme, so each scheme yields its own root key from it.
+func DerivePQKESWith(
+	scheme kes.SumScheme,
+	rootKey bip32.XPrv,
+	account, index uint32,
+) (*kes.SumSecretKey, []byte, error) {
 	seed, err := DerivePQSeed(rootKey, PQRoleKES, account, index)
 	if err != nil {
 		return nil, nil, err
 	}
-	return kes.Sum6FNDSA512.KeyGen(seed)
+	return scheme.KeyGen(seed)
 }
 
 // pqKESSecret is the signing key file payload.
@@ -534,16 +544,17 @@ type pqKESSecret struct {
 	Data   []byte
 }
 
-// PQKESSigningKeyFile returns the KES signing key file. cborHex holds the
+// PQKESSigningKeyFile returns the KES signing key file of a key of either
+// scheme. cborHex holds the
 // array [period, secret key data], so an evolved key keeps its period.
 func PQKESSigningKeyFile(sk *kes.SumSecretKey) (KeyFile, error) {
 	if sk == nil || sk.Data == nil {
 		return KeyFile{}, errors.New("KES secret key is nil or erased")
 	}
-	if len(sk.Data) != kes.Sum6FNDSA512.SecretKeySize() {
+	if want := sk.Scheme().SecretKeySize(); len(sk.Data) != want {
 		return KeyFile{}, fmt.Errorf(
 			"invalid KES secret key size: got %d, expected %d",
-			len(sk.Data), kes.Sum6FNDSA512.SecretKeySize(),
+			len(sk.Data), want,
 		)
 	}
 	keyCbor, err := cbor.Encode(&pqKESSecret{Period: sk.Period, Data: sk.Data})
@@ -577,10 +588,14 @@ func ParsePQKESSigningKeyFile(kf KeyFile) (uint64, []byte, error) {
 	if n != len(raw) {
 		return 0, nil, errors.New("trailing bytes after KES key CBOR")
 	}
-	if len(v.Data) != kes.Sum6FNDSA512.SecretKeySize() {
+	// The file does not name its scheme: the two layouts differ in size and
+	// the loader checks the data against the network's scheme.
+	plain := kes.Sum6FNDSA512.SecretKeySize()
+	hashed := kes.HashedCompactSum6FNDSA512.SecretKeySize()
+	if len(v.Data) != plain && len(v.Data) != hashed {
 		return 0, nil, fmt.Errorf(
-			"invalid KES secret key size: got %d, expected %d",
-			len(v.Data), kes.Sum6FNDSA512.SecretKeySize(),
+			"invalid KES secret key size: got %d, expected %d or %d",
+			len(v.Data), plain, hashed,
 		)
 	}
 	if v.Period > kes.Sum6FNDSA512.MaxPeriod() {

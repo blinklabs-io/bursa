@@ -373,3 +373,47 @@ func TestPQWitness(t *testing.T) {
 		t.Error("expected error with no signers")
 	}
 }
+
+func TestPQKESKeyHashedCompact(t *testing.T) {
+	t.Parallel()
+	scheme := kes.HashedCompactSum6FNDSA512
+	sk, vk, err := DerivePQKESWith(scheme, pqTestRoot(), 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, _ := DerivePQSeed(pqTestRoot(), PQRoleKES, 0, 0)
+	_, wantVK, _ := scheme.KeyGen(seed)
+	if !bytes.Equal(vk, wantVK) || len(vk) != 32 {
+		t.Fatal("KES vk mismatch")
+	}
+	skf, err := PQKESSigningKeyFile(sk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	period, data, err := ParsePQKESSigningKeyFile(skf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if period != sk.Period || !bytes.Equal(data, sk.Data) || len(data) != 608 {
+		t.Fatalf("KES skey round trip mismatch (len %d)", len(data))
+	}
+	loaded, err := scheme.SecretKeyFromBytes(period, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := []byte("header body")
+	sig, err := scheme.Sign(loaded, 0, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !scheme.Verify(vk, 0, msg, sig) {
+		t.Fatal("loaded key signs an invalid signature")
+	}
+	plain, _, err := DerivePQKES(pqTestRoot(), 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plain.Data) == len(sk.Data) {
+		t.Fatal("plain and hashed compact keys have the same layout size")
+	}
+}
