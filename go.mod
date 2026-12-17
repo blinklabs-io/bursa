@@ -15,7 +15,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/kms v1.54.1
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.51.3
 	github.com/blinklabs-io/go-bip39 v0.2.1
-	github.com/blinklabs-io/gouroboros v0.225.7-0.20261215221003-d26ac593b9b6
+	github.com/blinklabs-io/gouroboros v0.225.7-0.20261217003250-f2635b0d6af3
 	github.com/blinklabs-io/plutigo v0.13.2
 	github.com/btcsuite/btcd/btcutil v1.2.0
 	github.com/cloudflare/circl v1.6.5
