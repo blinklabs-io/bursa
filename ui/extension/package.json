@@ -19,7 +19,7 @@
     "@types/chrome": "^0.2.2",
     "@types/node": "^22.20.5",
     "@vitest/coverage-v8": "^4.1.10",
-    "addons-linter": "10.14.0",
+    "addons-linter": "10.18.0",
     "eslint": "^9.0.0",
     "fflate": "0.8.3",
     "jsdom": "^24.0.0",
