@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/blinklabs-io/gouroboros/pqcrypto"
 	"sort"
 
 	"github.com/blinklabs-io/bursa"
@@ -28,6 +27,7 @@ import (
 	"github.com/blinklabs-io/gouroboros/ledger/conway"
 	"github.com/blinklabs-io/gouroboros/ledger/mary"
 	"github.com/blinklabs-io/gouroboros/ledger/shelley"
+	"github.com/blinklabs-io/gouroboros/pqcrypto"
 )
 
 const (

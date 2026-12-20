@@ -79,16 +79,16 @@ func RunCertPQOpCert(
 	)
 }
 
-func pqStakeCredential(stakeVkeyFile string) (cbor.RawMessage, []byte, error) {
+func pqStakeCredential(stakeVkeyFile string) (cbor.RawMessage, error) {
 	h, err := pqCredentialHash(stakeVkeyFile, "Stake")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	enc, err := cbor.Encode([]any{uint64(0), h})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return cbor.RawMessage(enc), h, nil
+	return cbor.RawMessage(enc), nil
 }
 
 // RunCertPQStakeRegistration writes a Conway stake registration certificate
@@ -97,7 +97,7 @@ func RunCertPQStakeRegistration(
 	stakeVkeyFile, outFile string,
 	deposit uint64,
 ) error {
-	cred, _, err := pqStakeCredential(stakeVkeyFile)
+	cred, err := pqStakeCredential(stakeVkeyFile)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func RunCertPQStakeRegistration(
 func RunCertPQStakeDelegation(
 	stakeVkeyFile, poolID, outFile string,
 ) error {
-	cred, _, err := pqStakeCredential(stakeVkeyFile)
+	cred, err := pqStakeCredential(stakeVkeyFile)
 	if err != nil {
 		return err
 	}
