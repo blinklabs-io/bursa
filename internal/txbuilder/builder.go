@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/blinklabs-io/gouroboros/pqcrypto"
 	"sort"
 
 	"github.com/blinklabs-io/bursa"
@@ -55,6 +56,9 @@ type BuildOptions struct {
 	TTLMargin        uint64 // slots added to the current slot when TTL is 0
 	MaxFee           uint64 // maximum transaction fee; 0 uses DefaultMaxFee
 	Vote             *PoolVote
+	// PQWitnessVkeys are the verification key objects of the post-quantum
+	// keys that will sign.
+	PQWitnessVkeys [][]byte
 }
 
 type BuiltTx struct {
@@ -356,6 +360,10 @@ func Build(
 	if maxFee == 0 {
 		maxFee = DefaultMaxFee
 	}
+	pqSizes, err := pqWitnessSizes(opts.PQWitnessVkeys)
+	if err != nil {
+		return nil, err
+	}
 	b := balancer{
 		body:         body,
 		changeAddr:   changeAddr,
@@ -392,6 +400,17 @@ func Build(
 		} else {
 			b.witnessCount = uint(len(required))
 		}
+		// A required hash covered by a post-quantum vkey is sized by that
+		// key, not as an Ed25519 witness.
+		b.pqWitnessBytes = 0
+		for _, w := range required {
+			if size, ok := pqSizes[w.Hash]; ok {
+				b.pqWitnessBytes += size
+				if b.witnessCount > 0 {
+					b.witnessCount--
+				}
+			}
+		}
 		txCbor, err := b.balance()
 		if err == nil {
 			return &BuiltTx{
@@ -415,13 +434,16 @@ type balancer struct {
 	body         conway.ConwayTransactionBody
 	changeAddr   common.Address
 	witnessCount uint
-	pp           *bursa.ProtocolParams
-	extra        *ProtocolParametersExtra
-	maxFee       uint64
-	inputs       []shelley.ShelleyTransactionInput
-	inputSum     uint64
-	need         uint64 // deposits
-	refunds      uint64
+	// pqWitnessBytes is the encoded size of the post-quantum vkey witnesses,
+	// which witnessCount does not include.
+	pqWitnessBytes int
+	pp             *bursa.ProtocolParams
+	extra          *ProtocolParametersExtra
+	maxFee         uint64
+	inputs         []shelley.ShelleyTransactionInput
+	inputSum       uint64
+	need           uint64 // deposits
+	refunds        uint64
 }
 
 // balance returns the encoded transaction once its fee covers the minimum
@@ -463,6 +485,7 @@ func (b *balancer) balance() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		size += b.pqWitnessBytes
 		if size < 0 {
 			return nil, fmt.Errorf("invalid transaction size %d", size)
 		}
@@ -489,4 +512,34 @@ func (b *balancer) balance() ([]byte, error) {
 		fee = minFee
 	}
 	return nil, errors.New("fee did not converge")
+}
+
+// pqWitnessSlack covers the witness set key, set tag and the array and byte
+// string headers around one post-quantum witness.
+const pqWitnessSlack = 16
+
+// pqWitnessSizes maps the key hash of each post-quantum vkey object to the
+// encoded size of its vkey witness. A signature object has a fixed size per
+// algorithm, so it is measured by signing with a throwaway seed.
+func pqWitnessSizes(vkeys [][]byte) (map[[28]byte]int, error) {
+	out := make(map[[28]byte]int, len(vkeys))
+	for _, vk := range vkeys {
+		obj, err := pqcrypto.DecodeAs(vk, pqcrypto.KindPublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("post-quantum witness vkey: %w", err)
+		}
+		scheme, err := pqcrypto.Scheme(obj.Alg)
+		if err != nil {
+			return nil, fmt.Errorf("post-quantum witness vkey: %w", err)
+		}
+		sig, err := pqcrypto.SignObject(
+			obj.Alg, make([]byte, scheme.SeedSize()), make([]byte, 32),
+		)
+		if err != nil {
+			return nil, err
+		}
+		out[[28]byte(bursa.PQVerificationKeyHash(vk))] =
+			len(vk) + len(sig) + pqWitnessSlack
+	}
+	return out, nil
 }

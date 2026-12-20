@@ -39,7 +39,7 @@ func pqKeyPair(t *testing.T, role string, index uint32) (skey, vkey string) {
 	skey = filepath.Join(dir, role+".skey")
 	vkey = filepath.Join(dir, role+".vkey")
 	require.NoError(t, RunKeyPQ(
-		pqTestMnemonic, "", "", role, 0, index, "", skey, vkey,
+		pqTestMnemonic, "", "", role, 0, index, "", "", skey, vkey,
 	))
 	return skey, vkey
 }
@@ -73,7 +73,7 @@ func TestRunKeyPQ_KESAndVRF(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	require.NoError(t, RunKeyPQ(
-		pqTestMnemonic, "", "", "kes", 0, 0, "",
+		pqTestMnemonic, "", "", "kes", 0, 0, "", "",
 		filepath.Join(dir, "kes.skey"), filepath.Join(dir, "kes.vkey"),
 	))
 	kf, err := readPQKeyFile(filepath.Join(dir, "kes.skey"))
@@ -85,7 +85,7 @@ func TestRunKeyPQ_KESAndVRF(t *testing.T) {
 
 	params := strings.Repeat("07", 32)
 	require.NoError(t, RunKeyPQ(
-		pqTestMnemonic, "", "", "vrf", 0, 0, params,
+		pqTestMnemonic, "", "", "vrf", 0, 0, params, "",
 		filepath.Join(dir, "vrf.skey"), filepath.Join(dir, "vrf.vkey"),
 	))
 	vkf, err := readPQKeyFile(filepath.Join(dir, "vrf.vkey"))
@@ -97,7 +97,7 @@ func TestRunKeyPQ_KESAndVRF(t *testing.T) {
 	// The LaV public key depends on the network parameters, so the
 	// verification key cannot be produced without them.
 	err = RunKeyPQ(
-		pqTestMnemonic, "", "", "vrf", 0, 0, "",
+		pqTestMnemonic, "", "", "vrf", 0, 0, "", "",
 		"", filepath.Join(dir, "vrf2.vkey"),
 	)
 	require.Error(t, err)
@@ -108,11 +108,11 @@ func TestRunKeyPQ_Errors(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	skey := filepath.Join(dir, "k.skey")
-	err := RunKeyPQ(pqTestMnemonic, "", "", "bogus", 0, 0, "", skey, "")
+	err := RunKeyPQ(pqTestMnemonic, "", "", "bogus", 0, 0, "", "", skey, "")
 	require.Error(t, err)
-	err = RunKeyPQ(pqTestMnemonic, "", "", "payment", 0, 0, "", "", "")
+	err = RunKeyPQ(pqTestMnemonic, "", "", "payment", 0, 0, "", "", "", "")
 	require.Error(t, err)
-	err = RunKeyPQ(pqTestMnemonic, "", "", "payment", 0, 0, "", "-", "")
+	err = RunKeyPQ(pqTestMnemonic, "", "", "payment", 0, 0, "", "", "-", "")
 	require.Error(t, err)
 	_, statErr := os.Stat(skey)
 	assert.True(t, os.IsNotExist(statErr))
@@ -144,7 +144,7 @@ func TestRunKeyPQHash(t *testing.T) {
 	// VRF key hash is Blake2b-256 of the object.
 	vdir := t.TempDir()
 	require.NoError(t, RunKeyPQ(
-		pqTestMnemonic, "", "", "vrf", 0, 0, strings.Repeat("07", 32),
+		pqTestMnemonic, "", "", "vrf", 0, 0, strings.Repeat("07", 32), "",
 		"", filepath.Join(vdir, "vrf.vkey"),
 	))
 	out3 := filepath.Join(vdir, "vrf.hash")

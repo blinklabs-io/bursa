@@ -19,6 +19,7 @@ import (
 
 	"github.com/blinklabs-io/gouroboros/ledger/babbage"
 	"github.com/blinklabs-io/gouroboros/ledger/conway"
+	"github.com/blinklabs-io/gouroboros/ledger/dijkstra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -68,4 +69,28 @@ func TestConwayParams(t *testing.T) {
 func TestConwayParamsRejectsOtherEras(t *testing.T) {
 	_, _, err := conwayParams(&babbage.BabbageProtocolParameters{})
 	require.ErrorContains(t, err, "not in the Conway era")
+}
+
+// The Dijkstra parameter set embeds the Conway one and a transaction built
+// from either has the same body, so a Dijkstra node is not refused.
+func TestConwayParamsAcceptsDijkstra(t *testing.T) {
+	t.Parallel()
+	pp := &dijkstra.DijkstraProtocolParameters{}
+	pp.MinFeeA = 44
+	pp.MinFeeB = 155381
+	pp.KeyDeposit = 2_000_000
+	pp.PoolDeposit = 500_000_000
+	pp.MaxTxSize = 65536
+	fee, extra, err := conwayParams(pp)
+	require.NoError(t, err)
+	require.Equal(t, uint64(44), fee.TxFeePerByte)
+	require.Equal(t, uint64(500_000_000), extra.PoolDeposit)
+	require.Equal(t, uint64(65536), extra.MaxTxSize)
+}
+
+func TestSubmitEraID(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, uint16(dijkstra.EraIdDijkstra), submitEraID(dijkstra.EraIdDijkstra))
+	require.Equal(t, uint16(conway.EraIdConway), submitEraID(conway.EraIdConway))
+	require.Equal(t, uint16(conway.EraIdConway), submitEraID(4))
 }

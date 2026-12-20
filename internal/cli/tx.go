@@ -325,6 +325,7 @@ func RunTxBuild(
 	ttlMargin, maxFee uint64,
 	timeoutSeconds int64,
 	voteFlags PoolVoteFlags,
+	pqWitnessVkeyFiles []string,
 ) error {
 	if ttlMargin == 0 {
 		return errors.New("--ttl-margin must be at least 1")
@@ -332,6 +333,17 @@ func RunTxBuild(
 	vote, err := voteFlags.poolVote()
 	if err != nil {
 		return err
+	}
+	var pqVkeys [][]byte
+	for _, f := range pqWitnessVkeyFiles {
+		kf, obj, err := pqVerificationKeyObject(f)
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(kf.Type, "VrfVerificationKeyPQ_") {
+			return fmt.Errorf("%s is a VRF key, which does not sign", f)
+		}
+		pqVkeys = append(pqVkeys, obj)
 	}
 	ctx := context.Background()
 	var cancel context.CancelFunc
@@ -357,6 +369,7 @@ func RunTxBuild(
 		TTLMargin:        ttlMargin,
 		MaxFee:           maxFee,
 		Vote:             vote,
+		PQWitnessVkeys:   pqVkeys,
 	})
 	if err != nil {
 		return err

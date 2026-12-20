@@ -53,7 +53,7 @@ func emitPQText(text, outFile string) error {
 func RunKeyPQ(
 	mnemonic, mnemonicFile, password, role string,
 	accountIndex, index uint32,
-	vrfParamsSeedHex, signingKeyFile, verificationKeyFile string,
+	vrfParamsSeedHex, kesScheme, signingKeyFile, verificationKeyFile string,
 ) error {
 	pqRole := bursa.PQRole(role)
 	if !bursa.IsPQRole(pqRole) {
@@ -80,6 +80,9 @@ func RunKeyPQ(
 		}
 		copy(paramsSeed[:], raw)
 	}
+	if _, err := bursa.PQKESSchemeByName(kesScheme); err != nil {
+		return err
+	}
 	resolvedMnemonic, err := resolveMnemonic(mnemonic, mnemonicFile)
 	if err != nil {
 		return err
@@ -92,7 +95,11 @@ func RunKeyPQ(
 	var skf, vkf bursa.KeyFile
 	switch pqRole { //nolint:exhaustive // every other role is a plain signature key
 	case bursa.PQRoleKES:
-		sk, vk, err := bursa.DerivePQKES(rootKey, accountIndex, index)
+		scheme, err := bursa.PQKESSchemeByName(kesScheme)
+		if err != nil {
+			return err
+		}
+		sk, vk, err := bursa.DerivePQKESWith(scheme, rootKey, accountIndex, index)
 		if err != nil {
 			return err
 		}

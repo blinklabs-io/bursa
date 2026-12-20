@@ -630,6 +630,40 @@ func PQKESVerificationKeyFile(vk []byte) (KeyFile, error) {
 	)
 }
 
+// ParsePQKESVerificationKeyFile returns the 32-byte root key held by a PQ KES
+// verification key file.
+func ParsePQKESVerificationKeyFile(kf KeyFile) ([]byte, error) {
+	if kf.Type != pqKESVerificationType {
+		return nil, fmt.Errorf("%q is not a post-quantum KES verification key", kf.Type)
+	}
+	vk, err := pqKeyFilePayload(kf)
+	if err != nil {
+		return nil, err
+	}
+	if len(vk) != 32 {
+		return nil, fmt.Errorf(
+			"invalid KES verification key size: got %d, expected 32", len(vk),
+		)
+	}
+	return vk, nil
+}
+
+// PQKESSchemeByName returns the KES scheme a network's pqCrypto.kes genesis
+// value names. The empty name is Sum6KES-FN-DSA-512.
+func PQKESSchemeByName(name string) (kes.SumScheme, error) {
+	switch name {
+	case "", "sum6-fn-dsa-512":
+		return kes.Sum6FNDSA512, nil
+	case "hashed-compact-sum6-fn-dsa-512":
+		return kes.HashedCompactSum6FNDSA512, nil
+	case "sum6-ml-dsa-44":
+		return kes.Sum6MLDSA44, nil
+	case "hashed-compact-sum6-ml-dsa-44":
+		return kes.HashedCompactSum6MLDSA44, nil
+	}
+	return kes.SumScheme{}, fmt.Errorf("unknown --kes-scheme %q", name)
+}
+
 // CreatePQWitness signs a 32-byte transaction id and returns a vkey witness
 // whose vkey and signature are pqcrypto objects.
 func CreatePQWitness(txID []byte, key *PQKey) (lcommon.VkeyWitness, error) {

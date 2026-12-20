@@ -26,7 +26,7 @@ const pqExperimental = `EXPERIMENTAL: post-quantum keys for a private Dingo devn
 seed derivation and object encodings are not a Cardano standard.`
 
 func keyPQCommand() *cobra.Command {
-	var mnemonicFile, password, role, vrfParamsSeed string
+	var mnemonicFile, password, role, vrfParamsSeed, kesScheme string
 	var accountIndex, index uint32
 	var signingKeyFile, verificationKeyFile string
 
@@ -56,7 +56,7 @@ Examples:
 		Run: func(cmd *cobra.Command, args []string) {
 			if err := cli.RunKeyPQ(
 				"", mnemonicFile, password, role,
-				accountIndex, index, vrfParamsSeed,
+				accountIndex, index, vrfParamsSeed, kesScheme,
 				signingKeyFile, verificationKeyFile,
 			); err != nil {
 				logging.GetLogger().Error(
@@ -74,6 +74,12 @@ Examples:
 	cmd.Flags().StringVar(
 		&vrfParamsSeed, "vrf-params-seed", "",
 		"Network LaV parameter seed, 32 bytes of hex (vrf role only)",
+	)
+	cmd.Flags().StringVar(
+		&kesScheme, "kes-scheme", "",
+		"KES scheme (kes role only): sum6-fn-dsa-512 (default), "+
+			"hashed-compact-sum6-fn-dsa-512, sum6-ml-dsa-44 or "+
+			"hashed-compact-sum6-ml-dsa-44",
 	)
 	cmd.Flags().StringVar(
 		&signingKeyFile, "signing-key-file", "", "Path to write the signing key",
@@ -168,5 +174,111 @@ signature are pqcrypto objects over the transaction id.
 	cmd.Flags().StringVar(&outFile, "out-file", "", "Output file (default: stdout)")
 	_ = cmd.MarkFlagRequired("tx-file")
 	_ = cmd.MarkFlagRequired("signing-key-file")
+	return cmd
+}
+
+func pqRun(what string, f func() error) func(*cobra.Command, []string) {
+	return func(cmd *cobra.Command, args []string) {
+		if err := f(); err != nil {
+			logging.GetLogger().Error("failed to "+what, "error", err)
+			os.Exit(1)
+		}
+	}
+}
+
+func certPQOpCertCommand() *cobra.Command {
+	var kesVkey, coldSkey, out string
+	var counter, period uint64
+	cmd := &cobra.Command{
+		Use:   "pq-op-cert",
+		Short: "Create an experimental post-quantum operational certificate",
+		Long: "Signs a KES verification key with a post-quantum pool cold key.\n\n" +
+			pqExperimental,
+		Run: pqRun("create operational certificate", func() error {
+			return cli.RunCertPQOpCert(kesVkey, coldSkey, out, counter, period)
+		}),
+	}
+	cmd.Flags().StringVar(&kesVkey, "kes-vkey-file", "", "KES verification key file")
+	cmd.Flags().StringVar(&coldSkey, "cold-skey-file", "", "Pool cold signing key file")
+	cmd.Flags().StringVar(&out, "out-file", "", "Output file")
+	cmd.Flags().Uint64Var(&counter, "counter", 0, "Certificate issue number")
+	cmd.Flags().Uint64Var(&period, "kes-period", 0, "KES period the key starts at")
+	for _, f := range []string{"kes-vkey-file", "cold-skey-file", "out-file"} {
+		_ = cmd.MarkFlagRequired(f)
+	}
+	return cmd
+}
+
+func certPQStakeRegistrationCommand() *cobra.Command {
+	var vkey, out string
+	var deposit uint64
+	cmd := &cobra.Command{
+		Use:   "pq-stake-registration",
+		Short: "Create a stake registration certificate for a post-quantum stake key",
+		Long:  "The certificate carries the key deposit (Conway reg_cert).\n\n" + pqExperimental,
+		Run: pqRun("create stake registration certificate", func() error {
+			return cli.RunCertPQStakeRegistration(vkey, out, deposit)
+		}),
+	}
+	cmd.Flags().StringVar(&vkey, "stake-vkey-file", "", "Stake verification key file")
+	cmd.Flags().Uint64Var(&deposit, "deposit", 2_000_000, "Key deposit in lovelace")
+	cmd.Flags().StringVar(&out, "out-file", "", "Output file")
+	_ = cmd.MarkFlagRequired("stake-vkey-file")
+	_ = cmd.MarkFlagRequired("out-file")
+	return cmd
+}
+
+func certPQStakeDelegationCommand() *cobra.Command {
+	var vkey, poolID, out string
+	cmd := &cobra.Command{
+		Use:   "pq-stake-delegation",
+		Short: "Create a stake delegation certificate for a post-quantum stake key",
+		Long:  pqExperimental,
+		Run: pqRun("create stake delegation certificate", func() error {
+			return cli.RunCertPQStakeDelegation(vkey, poolID, out)
+		}),
+	}
+	cmd.Flags().StringVar(&vkey, "stake-vkey-file", "", "Stake verification key file")
+	cmd.Flags().StringVar(&poolID, "pool-id", "", "Pool ID (bech32 or hex)")
+	cmd.Flags().StringVar(&out, "out-file", "", "Output file")
+	for _, f := range []string{"stake-vkey-file", "pool-id", "out-file"} {
+		_ = cmd.MarkFlagRequired(f)
+	}
+	return cmd
+}
+
+func certPQPoolRegistrationCommand() *cobra.Command {
+	var cold, vrf, reward, out string
+	var pledge, cost uint64
+	var margin float64
+	var owners []string
+	var relays cli.PoolRelayFlags
+	cmd := &cobra.Command{
+		Use:   "pq-pool-registration",
+		Short: "Create a pool registration certificate for a post-quantum pool",
+		Long: "The pool key hash is the hash of the cold key object, the VRF key\n" +
+			"hash that of the LaV key object. Without --owner-stake-vkey-file the\n" +
+			"stake key of --reward-account is the owner.\n\n" + pqExperimental,
+		Run: pqRun("create pool registration certificate", func() error {
+			return cli.RunCertPQPoolRegistration(
+				cold, vrf, reward, out, pledge, cost, margin, owners, relays,
+			)
+		}),
+	}
+	f := cmd.Flags()
+	f.StringVar(&cold, "cold-vkey-file", "", "Pool cold verification key file")
+	f.StringVar(&vrf, "vrf-vkey-file", "", "VRF verification key file")
+	f.StringVar(&reward, "reward-account", "", "Reward account (bech32 stake address)")
+	f.Uint64Var(&pledge, "pledge", 0, "Pledge in lovelace")
+	f.Uint64Var(&cost, "cost", 340_000_000, "Fixed cost per epoch in lovelace")
+	f.Float64Var(&margin, "margin", 0, "Pool margin, 0.0 to 1.0")
+	f.StringArrayVar(&owners, "owner-stake-vkey-file", nil, "Owner stake verification key file (repeatable)")
+	f.StringArrayVar(&relays.Addresses, "relay-address", nil, "Relay IPv4:port or [IPv6]:port (repeatable)")
+	f.StringArrayVar(&relays.Hosts, "relay-host", nil, "Relay host name with optional port (repeatable)")
+	f.StringArrayVar(&relays.MultiHosts, "relay-multi-host", nil, "Relay multi host name (repeatable)")
+	f.StringVar(&out, "out-file", "", "Output file")
+	for _, n := range []string{"cold-vkey-file", "vrf-vkey-file", "reward-account", "out-file"} {
+		_ = cmd.MarkFlagRequired(n)
+	}
 	return cmd
 }

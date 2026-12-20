@@ -27,6 +27,7 @@ import (
 	ouroboros "github.com/blinklabs-io/gouroboros"
 	lcommon "github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/blinklabs-io/gouroboros/ledger/conway"
+	"github.com/blinklabs-io/gouroboros/ledger/dijkstra"
 	"github.com/blinklabs-io/gouroboros/ledger/shelley"
 	"github.com/blinklabs-io/gouroboros/protocol/localstatequery"
 )
@@ -219,12 +220,18 @@ func (n *N2CChain) GetProtocolParameters(
 }
 
 // conwayParams converts the node's current protocol parameters. Build only
-// produces Conway transactions, so a node in any other era is an error.
+// produces transactions in the Conway body encoding, which Dijkstra shares,
+// so a node in any other era is an error.
 func conwayParams(
 	pp any,
 ) (*bursa.ProtocolParams, *ProtocolParametersExtra, error) {
-	p, ok := pp.(*conway.ConwayProtocolParameters)
-	if !ok {
+	var p *conway.ConwayProtocolParameters
+	switch v := pp.(type) {
+	case *conway.ConwayProtocolParameters:
+		p = v
+	case *dijkstra.DijkstraProtocolParameters:
+		p = &v.ConwayProtocolParameters
+	default:
 		return nil, nil, fmt.Errorf(
 			"node is not in the Conway era (protocol parameters %T)",
 			pp,
@@ -315,13 +322,27 @@ func (n *N2CChain) GetStakeDelegDeposits(
 	return out, nil
 }
 
+// submitEraID is the era a transaction is submitted in: the node's current
+// era when it is Dijkstra, which takes the Conway body encoding, and Conway
+// otherwise.
+func submitEraID(currentEra int) uint16 {
+	if currentEra == dijkstra.EraIdDijkstra {
+		return dijkstra.EraIdDijkstra
+	}
+	return conway.EraIdConway
+}
+
 func (n *N2CChain) SubmitTx(ctx context.Context, tx []byte) error {
 	conn, release, err := n.session(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if err := conn.LocalTxSubmission().Client.SubmitTx(conway.EraIdConway, tx); err != nil {
+	era, err := conn.LocalStateQuery().Client.GetCurrentEra()
+	if err != nil {
+		return err
+	}
+	if err := conn.LocalTxSubmission().Client.SubmitTx(submitEraID(era), tx); err != nil {
 		return err
 	}
 	return nil

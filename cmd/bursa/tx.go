@@ -175,11 +175,12 @@ func txBuildCommand() *cobra.Command {
 	var ttlMargin, maxFee uint64
 	var timeout int64
 	var vote cli.PoolVoteFlags
+	var pqWitnessVkeyFiles []string
 	cmd := &cobra.Command{
 		Use:   "build",
 		Short: "Build a pool operation transaction",
 		Run: func(cmd *cobra.Command, args []string) {
-			if err := cli.RunTxBuild(socketPath, network, changeAddress, certificateFiles, witnessCount, outFile, ttlMargin, maxFee, timeout, vote); err != nil {
+			if err := cli.RunTxBuild(socketPath, network, changeAddress, certificateFiles, witnessCount, outFile, ttlMargin, maxFee, timeout, vote, pqWitnessVkeyFiles); err != nil {
 				logging.GetLogger().
 					Error("failed to build transaction", "error", err)
 				os.Exit(1)
@@ -188,6 +189,10 @@ func txBuildCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&socketPath, "socket-path", "", "Path to node socket")
 	cmd.Flags().StringVar(&network, "network", "", "Network name or magic")
+	cmd.Flags().StringArrayVar(
+		&pqWitnessVkeyFiles, "pq-witness-vkey-file", nil,
+		"Post-quantum verification key file of a signer (repeatable); sizes the fee for its witness",
+	)
 	cmd.Flags().
 		StringVar(&changeAddress, "change-address", "", "Change address")
 	cmd.Flags().

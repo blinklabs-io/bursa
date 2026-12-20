@@ -128,6 +128,6 @@ func TestRunTxBuildValidatesVoteBeforeDialing(t *testing.T) {
 			PoolID:    votePoolBech32(t),
 			GovAction: voteTxID + "#1",
 			Vote:      "maybe",
-		})
+		}, nil)
 	require.ErrorContains(t, err, "--vote:")
 }

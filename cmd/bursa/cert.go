@@ -57,6 +57,10 @@ Examples:
 	}
 
 	certCommand.AddCommand(
+		certPQOpCertCommand(),
+		certPQPoolRegistrationCommand(),
+		certPQStakeRegistrationCommand(),
+		certPQStakeDelegationCommand(),
 		certOpCertCommand(),
 		certPoolRegistrationCommand(),
 		certPoolRetirementCommand(),
