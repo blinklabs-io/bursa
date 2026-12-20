@@ -417,3 +417,73 @@ func TestPQKESKeyHashedCompact(t *testing.T) {
 		t.Fatal("plain and hashed compact keys have the same layout size")
 	}
 }
+
+func TestPQKESKeyMLDSA44(t *testing.T) {
+	t.Parallel()
+	for name, scheme := range map[string]kes.SumScheme{
+		"plain":  kes.Sum6MLDSA44,
+		"hashed": kes.HashedCompactSum6MLDSA44,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sk, vk, err := DerivePQKESWith(scheme, pqTestRoot(), 0, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seed, _ := DerivePQSeed(pqTestRoot(), PQRoleKES, 0, 0)
+			_, wantVK, _ := scheme.KeyGen(seed)
+			if !bytes.Equal(vk, wantVK) || len(vk) != 32 {
+				t.Fatal("KES vk mismatch")
+			}
+			skf, err := PQKESSigningKeyFile(sk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			period, data, err := ParsePQKESSigningKeyFile(skf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if period != sk.Period || !bytes.Equal(data, sk.Data) ||
+				len(data) != scheme.SecretKeySize() {
+				t.Fatalf("KES skey round trip mismatch (len %d)", len(data))
+			}
+			loaded, err := scheme.SecretKeyFromBytes(period, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg := []byte("header body")
+			sig, err := scheme.Sign(loaded, 0, msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !scheme.Verify(vk, 0, msg, sig) {
+				t.Fatal("loaded key signs an invalid signature")
+			}
+			// A key of another scheme does not load under this one.
+			if _, err := kes.Sum6FNDSA512.SecretKeyFromBytes(period, data); err == nil {
+				t.Fatal("FN-DSA-512 scheme accepted an ML-DSA-44 key")
+			}
+			// A key file of a size no scheme uses is refused.
+			for _, bad := range [][]byte{data[:len(data)-1], append(bytes.Clone(data), 0)} {
+				kfBad, err := pqKESKeyFileOf(period, bad)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := ParsePQKESSigningKeyFile(kfBad); err == nil {
+					t.Fatalf("accepted a %d-byte KES key", len(bad))
+				}
+			}
+		})
+	}
+}
+
+func pqKESKeyFileOf(period uint64, data []byte) (KeyFile, error) {
+	keyCbor, err := cbor.Encode(&pqKESSecret{Period: period, Data: data})
+	if err != nil {
+		return KeyFile{}, err
+	}
+	return KeyFile{
+		Type:    pqKESSigningType,
+		CborHex: hex.EncodeToString(keyCbor),
+	}, nil
+}

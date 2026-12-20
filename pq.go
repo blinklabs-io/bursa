@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/blinklabs-io/bursa/bip32"
 	"github.com/blinklabs-io/bursa/internal/network"
@@ -61,7 +62,7 @@ const (
 	PQRoleGenesisDelegate PQRole = "genesis-delegate"
 	// PQRoleGenesis is a genesis key (SLH-DSA-SHA2-128s).
 	PQRoleGenesis PQRole = "genesis"
-	// PQRoleKES is a Sum6KES-FN-DSA-512 key. It is not a plain signature
+	// PQRoleKES is a Sum6KES key (FN-DSA-512 or ML-DSA-44 leaf). It is not a plain signature
 	// role; use DerivePQKES.
 	PQRoleKES PQRole = "kes"
 	// PQRoleVRF is a LaV-128 VRF key. It is not a plain signature role; use
@@ -537,6 +538,12 @@ func DerivePQKESWith(
 	return scheme.KeyGen(seed)
 }
 
+// pqKESSchemes are the KES schemes a key file may hold.
+var pqKESSchemes = []kes.SumScheme{
+	kes.Sum6FNDSA512, kes.HashedCompactSum6FNDSA512,
+	kes.Sum6MLDSA44, kes.HashedCompactSum6MLDSA44,
+}
+
 // pqKESSecret is the signing key file payload.
 type pqKESSecret struct {
 	cbor.StructAsArray
@@ -588,14 +595,18 @@ func ParsePQKESSigningKeyFile(kf KeyFile) (uint64, []byte, error) {
 	if n != len(raw) {
 		return 0, nil, errors.New("trailing bytes after KES key CBOR")
 	}
-	// The file does not name its scheme: the two layouts differ in size and
+	// The file does not name its scheme: the layouts differ in size and
 	// the loader checks the data against the network's scheme.
-	plain := kes.Sum6FNDSA512.SecretKeySize()
-	hashed := kes.HashedCompactSum6FNDSA512.SecretKeySize()
-	if len(v.Data) != plain && len(v.Data) != hashed {
+	if !slices.ContainsFunc(pqKESSchemes, func(sc kes.SumScheme) bool {
+		return len(v.Data) == sc.SecretKeySize()
+	}) {
+		sizes := make([]int, len(pqKESSchemes))
+		for i, sc := range pqKESSchemes {
+			sizes[i] = sc.SecretKeySize()
+		}
 		return 0, nil, fmt.Errorf(
-			"invalid KES secret key size: got %d, expected %d or %d",
-			len(v.Data), plain, hashed,
+			"invalid KES secret key size: got %d, expected one of %v",
+			len(v.Data), sizes,
 		)
 	}
 	if v.Period > kes.Sum6FNDSA512.MaxPeriod() {
