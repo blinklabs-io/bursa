@@ -179,7 +179,8 @@ type PoolInfo struct {
 	// LiveSaturation is the pool's live stake as a fraction of the saturation
 	// point (1.0 = fully saturated), as reported by /pools/extended. It is 0
 	// when the node's list omits it.
-	LiveSaturation float64 `json:"live_saturation"`
+	LiveSaturation float64       `json:"live_saturation"`
+	Metadata       *PoolMetadata `json:"metadata,omitempty"`
 }
 
 // ProtocolParams holds the protocol parameters the wallet needs for delegation:
