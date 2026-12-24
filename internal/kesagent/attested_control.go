@@ -23,68 +23,99 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
+
+	"github.com/blinklabs-io/bursa/internal/tlsreload"
 )
 
 // hasAuthorizedClients reports whether any profile lists a remote signing or
-// control client.
+// control client, by public key or by CommonName.
 func (a *Agent) hasAuthorizedClients() bool {
 	for _, p := range a.profiles {
-		if len(p.cfg.SignClientSPKI) > 0 || len(p.cfg.ControlClientSPKI) > 0 {
+		if len(p.cfg.SignClientSPKI) > 0 || len(p.cfg.ControlClientSPKI) > 0 ||
+			len(p.cfg.SignClientCommonNames) > 0 ||
+			len(p.cfg.ControlClientCommonNames) > 0 {
 			return true
 		}
 	}
 	return false
 }
 
-// controlProfilesFor returns the profiles whose control list has the client's
-// public key; fingerprint is nil for a connection without a verified client
-// certificate, which controls nothing.
-func (a *Agent) controlProfilesFor(fingerprint *[sha256.Size]byte) []*profile {
-	return a.profilesFor(fingerprint, func(p *profile) [][sha256.Size]byte {
-		return p.cfg.ControlClientSPKI
+// verifiedPeer is what authorizes a client: its certificate as the TLS stack
+// verified it against the listener's client CAs.
+type verifiedPeer struct {
+	spki [sha256.Size]byte
+	// commonName is set only when the subject passes
+	// tlsreload.CommonNameOnlySubject, so a subject with any attribute besides
+	// its CommonName never matches a CommonName list.
+	commonName string
+}
+
+// clientList is one role's authorized clients on a profile.
+type clientList struct {
+	spki        [][sha256.Size]byte
+	commonNames []string
+}
+
+// controlProfilesFor returns the profiles whose control list has the client;
+// peer is nil for a connection without a verified client certificate, which
+// controls nothing.
+func (a *Agent) controlProfilesFor(peer *verifiedPeer) []*profile {
+	return a.profilesFor(peer, func(p *profile) clientList {
+		return clientList{p.cfg.ControlClientSPKI, p.cfg.ControlClientCommonNames}
 	})
 }
 
-// signProfilesFor returns the profiles whose signing list has the client's
-// public key. Control authority never implies signing authority.
-func (a *Agent) signProfilesFor(fingerprint *[sha256.Size]byte) []*profile {
-	return a.profilesFor(fingerprint, func(p *profile) [][sha256.Size]byte {
-		return p.cfg.SignClientSPKI
+// signProfilesFor returns the profiles whose signing list has the client.
+// Control authority never implies signing authority.
+func (a *Agent) signProfilesFor(peer *verifiedPeer) []*profile {
+	return a.profilesFor(peer, func(p *profile) clientList {
+		return clientList{p.cfg.SignClientSPKI, p.cfg.SignClientCommonNames}
 	})
 }
 
 func (a *Agent) profilesFor(
-	fingerprint *[sha256.Size]byte,
-	clientKeys func(*profile) [][sha256.Size]byte,
+	peer *verifiedPeer,
+	clients func(*profile) clientList,
 ) []*profile {
-	if fingerprint == nil {
+	if peer == nil {
 		return nil
 	}
 	var out []*profile
 	for _, p := range a.profiles {
-		for _, entry := range clientKeys(p) {
-			if subtle.ConstantTimeCompare(fingerprint[:], entry[:]) == 1 {
-				out = append(out, p)
-				break
-			}
+		if clients(p).admits(peer) {
+			out = append(out, p)
 		}
 	}
 	return out
 }
 
-// peerSPKIFingerprint returns the SHA-256 SPKI fingerprint of the client
-// certificate on conn, or nil unless the TLS stack verified it.
-func peerSPKIFingerprint(conn net.Conn) *[sha256.Size]byte {
+func (l clientList) admits(peer *verifiedPeer) bool {
+	for _, entry := range l.spki {
+		if subtle.ConstantTimeCompare(peer.spki[:], entry[:]) == 1 {
+			return true
+		}
+	}
+	return peer.commonName != "" && slices.Contains(l.commonNames, peer.commonName)
+}
+
+// peerIdentity returns the verified client certificate on conn, or nil unless
+// the TLS stack verified it.
+func peerIdentity(conn net.Conn) *verifiedPeer {
 	tlsConn, ok := conn.(*tls.Conn)
 	if !ok {
 		return nil
 	}
 	state := tlsConn.ConnectionState()
-	if len(state.PeerCertificates) == 0 || len(state.VerifiedChains) == 0 {
+	if len(state.VerifiedChains) == 0 || len(state.VerifiedChains[0]) == 0 {
 		return nil
 	}
-	sum := sha256.Sum256(state.PeerCertificates[0].RawSubjectPublicKeyInfo)
-	return &sum
+	leaf := state.VerifiedChains[0][0]
+	peer := &verifiedPeer{spki: sha256.Sum256(leaf.RawSubjectPublicKeyInfo)}
+	if tlsreload.CommonNameOnlySubject(leaf) {
+		peer.commonName = leaf.Subject.CommonName
+	}
+	return peer
 }
 
 // handleRemoteControl serves control commands on an attested control session.

@@ -137,6 +137,12 @@ type ProfileConfig struct {
 	// DER SubjectPublicKeyInfo) that may open a signing session for this
 	// profile on the attested listener. Empty means none may.
 	SignClientSPKI [][sha256.Size]byte
+	// ControlClientCommonNames and SignClientCommonNames admit a client to
+	// the role by the CommonName of its verified certificate instead of its
+	// public key, so the client can renew its key under the same CA and name.
+	// The certificate's subject must pass tlsreload.CommonNameOnlySubject.
+	ControlClientCommonNames []string
+	SignClientCommonNames    []string
 }
 
 // keyState is the in-memory state of a KES key. The raw secret key bytes live

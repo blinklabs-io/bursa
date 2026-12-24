@@ -36,6 +36,7 @@ import (
 	"github.com/blinklabs-io/bursa/internal/signer/operation"
 	"github.com/blinklabs-io/bursa/internal/signer/policy"
 	"github.com/blinklabs-io/bursa/internal/signer/watermark"
+	"github.com/blinklabs-io/bursa/internal/tlsreload"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 )
@@ -200,6 +201,54 @@ func newSignerTLSConfig(cfg config.SignerConfig) *tls.Config {
 	return tlsCfg
 }
 
+// newSignerServerTLS serves signer.tls_cert_file and tls_key_file, and
+// client_ca_cert when set, from files that may be replaced while the signer
+// runs: each handshake picks up a changed file, and one that fails to load is
+// logged while the previous certificate or CA bundle stays in use. A file
+// that fails at startup is an error. The key keeps the plain read
+// tls.LoadX509KeyPair does and the CA bundle keeps api.LoadClientCAPool, so a
+// deployment whose key is a symlink or group-readable, or whose bundle holds
+// other PEM blocks, keeps starting.
+func newSignerServerTLS(
+	sc config.SignerConfig,
+	logger *slog.Logger,
+) (*tls.Config, error) {
+	base := newSignerTLSConfig(sc)
+	// The per-handshake config decides ALPN, and http.Server adds h2 only to
+	// its own copy of TLSConfig, so offer it here as the default server does.
+	base.NextProtos = []string{"h2", "http/1.1"}
+	rc := tlsreload.Config{
+		CertFile:      sc.TLSCertFile,
+		KeyFile:       sc.TLSKeyFile,
+		Base:          base,
+		ReadKey:       os.ReadFile,
+		LoadClientCAs: api.LoadClientCAPool,
+		Logger:        logger,
+	}
+	if sc.ClientCACert != "" {
+		rc.ClientCAFile = sc.ClientCACert
+		if sc.RequireClientCert {
+			base.ClientAuth = tls.RequireAndVerifyClientCert
+		} else {
+			base.ClientAuth = tls.VerifyClientCertIfGiven
+		}
+	}
+	reloader, err := tlsreload.New(rc)
+	if err != nil {
+		return nil, err
+	}
+	return reloader.TLSConfig(), nil
+}
+
+// newSignerMTLSAuthenticator maps a verified client certificate to a caller,
+// applying signer.require_cn_only_subject.
+func newSignerMTLSAuthenticator(sc config.SignerConfig) api.Authenticator {
+	if sc.RequireCNOnlySubject {
+		return api.NewMTLSAuthenticator(api.WithRequireCNOnlySubject())
+	}
+	return api.NewMTLSAuthenticator()
+}
+
 // validateSignerHybridTLS refuses require_hybrid_tls on a plaintext listener,
 // where the setting would have nothing to enforce.
 func validateSignerHybridTLS(cfg config.SignerConfig) error {
@@ -244,6 +293,8 @@ resolve to a single caller identity fed to the signer.callers ACL):
                       Caller is derived from the verified client certificate
                       (first URI SAN, else first DNS SAN, else CN). Requires
                       server TLS. Takes precedence over the other modes.
+                      signer.require_cn_only_subject refuses a CN caller
+                      whose subject carries any attribute besides one CN.
   Request signing     signer.authorized_keys (caller + optional algorithm
                       ed25519|mldsa65, default ed25519, + public_key_hex; the
                       legacy ed25519_pubkey_hex field still works for Ed25519
@@ -328,6 +379,12 @@ key.`,
 			if cfg.Signer.RequireClientCert && !hasMTLS {
 				logger.Error(
 					"signer.require_client_cert requires signer.client_ca_cert",
+				)
+				os.Exit(1)
+			}
+			if cfg.Signer.RequireCNOnlySubject && !hasMTLS {
+				logger.Error(
+					"signer.require_cn_only_subject requires signer.client_ca_cert",
 				)
 				os.Exit(1)
 			}
@@ -551,24 +608,19 @@ key.`,
 			}
 			httpServer := newSignerHTTPServer(addr, mux)
 			if tlsConfigured {
-				tlsCfg := newSignerTLSConfig(cfg.Signer)
+				tlsCfg, err := newSignerServerTLS(cfg.Signer, logger)
+				if err != nil {
+					logger.Error(
+						"failed to load signer.tls_cert_file, tls_key_file or client_ca_cert",
+						"error",
+						err,
+					)
+					os.Exit(1)
+				}
 				if hasMTLS {
-					pool, err := api.LoadClientCAPool(cfg.Signer.ClientCACert)
-					if err != nil {
-						logger.Error(
-							"failed to load signer.client_ca_cert",
-							"error",
-							err,
-						)
-						os.Exit(1)
-					}
-					tlsCfg.ClientCAs = pool
-					if cfg.Signer.RequireClientCert {
-						tlsCfg.ClientAuth = tls.RequireAndVerifyClientCert
-					} else {
-						tlsCfg.ClientAuth = tls.VerifyClientCertIfGiven
-					}
-					srv.SetMTLSAuthenticator(api.NewMTLSAuthenticator())
+					srv.SetMTLSAuthenticator(
+						newSignerMTLSAuthenticator(cfg.Signer),
+					)
 				}
 				httpServer.TLSConfig = tlsCfg
 			}
@@ -584,7 +636,8 @@ key.`,
 			serveErr := make(chan error, 2)
 			go func() {
 				if tlsConfigured {
-					serveErr <- httpServer.ListenAndServeTLS(cfg.Signer.TLSCertFile, cfg.Signer.TLSKeyFile)
+					// TLSConfig resolves the certificate per handshake.
+					serveErr <- httpServer.ListenAndServeTLS("", "")
 					return
 				}
 				serveErr <- httpServer.ListenAndServe()

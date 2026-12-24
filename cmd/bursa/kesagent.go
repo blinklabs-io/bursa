@@ -20,7 +20,6 @@ import (
 	"crypto"
 	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -42,6 +41,7 @@ import (
 	"github.com/blinklabs-io/bursa/internal/signer"
 	"github.com/blinklabs-io/bursa/internal/signer/api"
 	"github.com/blinklabs-io/bursa/internal/signer/watermark"
+	"github.com/blinklabs-io/bursa/internal/tlsreload"
 	"github.com/blinklabs-io/bursa/internal/version"
 	"github.com/blinklabs-io/gouroboros/cbor"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
@@ -355,7 +355,7 @@ func runKesAgent(configFile string) int {
 
 	var attestedLn net.Listener
 	var attestedCfg kesagent.AttestedServiceConfig
-	var tlsIdentity crypto.Signer
+	var attestedTLS *tlsreload.Reloader
 	if kc.AttestedListenAddress != "" {
 		if kc.Mode != kesagent.ModeSign {
 			logger.Error("kes_agent.attested_listen_address requires sign mode")
@@ -363,8 +363,7 @@ func runKesAgent(configFile string) int {
 			_ = controlLn.Close()
 			return 1
 		}
-		var fingerprint string
-		attestedLn, fingerprint, tlsIdentity, err = attestedListener(kc)
+		attestedLn, attestedTLS, err = attestedListener(kc, logger)
 		if err != nil {
 			logger.Error("failed to open attested KES listener", "error", err)
 			_ = serviceLn.Close()
@@ -387,7 +386,7 @@ func runKesAgent(configFile string) int {
 		} else {
 			logger.Info(
 				"attested KES server certificate public key",
-				"server_spki_sha256", fingerprint,
+				"server_spki_sha256", attestedTLS.Keypair().SPKISHA256,
 			)
 			if kc.AttestedClientCAFile == "" {
 				logger.Info(
@@ -400,8 +399,8 @@ func runKesAgent(configFile string) int {
 
 	// Set before ServeControl starts, so every gen-staged-key reply the agent
 	// serves is attested.
-	agent.SetStagedKeyIdentity(
-		stagedKeyAttestationIdentity(stagedKeyIdentity, tlsIdentity),
+	agent.SetStagedKeyIdentitySource(
+		stagedKeyAttestationSource(stagedKeyIdentity, attestedTLS),
 	)
 
 	ctx, stop := signal.NotifyContext(
@@ -505,97 +504,85 @@ func attestedServiceConfig(
 // attestedListener opens the attested KES listener. With attested_plaintext it
 // serves plain TCP and the TLS files must be unset. Otherwise it requires TLS
 // 1.3 with a certificate and key, and requests a client certificate only when
-// a client CA is configured. For TLS it also returns the SHA-256 SPKI
-// fingerprint of the served certificate, which a client may pin, and the
-// certificate's private key, which signs staged-key attestations; both are
-// empty for plain TCP. With attested_require_hybrid_tls the listener offers
-// only X25519MLKEM768, so a client without it is refused.
+// a client CA is configured. For TLS it also returns the reloader serving the
+// certificate, key and client CA files, which picks up a replaced file at the
+// next handshake; it is nil for plain TCP. With attested_require_hybrid_tls
+// the listener offers only X25519MLKEM768, so a client without it is refused.
 func attestedListener(
 	kc config.KESAgentConfig,
-) (net.Listener, string, crypto.Signer, error) {
+	logger *slog.Logger,
+) (net.Listener, *tlsreload.Reloader, error) {
 	if kc.AttestedPlaintext {
 		if kc.AttestedRequireHybridTLS {
-			return nil, "", nil, errors.New(
+			return nil, nil, errors.New(
 				"kes_agent.attested_require_hybrid_tls cannot be combined with attested_plaintext",
 			)
 		}
 		if kc.AttestedTLSCertFile != "" || kc.AttestedTLSKeyFile != "" ||
 			kc.AttestedClientCAFile != "" {
-			return nil, "", nil, errors.New(
+			return nil, nil, errors.New(
 				"kes_agent.attested_plaintext cannot be combined with " +
 					"attested_tls_cert_file, attested_tls_key_file or attested_client_ca_file",
 			)
 		}
 		ln, err := net.Listen("tcp", kc.AttestedListenAddress)
-		return ln, "", nil, err
+		return ln, nil, err
 	}
 	if kc.AttestedTLSCertFile == "" || kc.AttestedTLSKeyFile == "" {
-		return nil, "", nil, errors.New(
+		return nil, nil, errors.New(
 			"attested KES listener requires a TLS certificate and key, or attested_plaintext",
 		)
 	}
-	certPEM, err := os.ReadFile(kc.AttestedTLSCertFile)
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("read attested KES certificate: %w", err)
-	}
-	keyPEM, err := bursa.ReadSecretKeyFile(kc.AttestedTLSKeyFile)
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("read attested KES private key: %w", err)
-	}
-	defer clear(keyPEM)
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("load attested KES certificate: %w", err)
-	}
-	// Derive the pin from the certificate the listener serves, not from a
-	// second read of the file, so the logged value cannot differ from it.
-	leaf, err := x509.ParseCertificate(cert.Certificate[0])
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("parse attested KES certificate: %w", err)
-	}
-	fingerprint := kesagent.SPKIFingerprint(leaf)
-	identity, ok := cert.PrivateKey.(crypto.Signer)
-	if !ok {
-		return nil, "", nil, errors.New(
-			"attested KES private key cannot sign",
-		)
-	}
-	tlsCfg := &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS13,
-	}
+	base := &tls.Config{MinVersion: tls.VersionTLS13}
 	if kc.AttestedRequireHybridTLS {
-		tlsCfg.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+		base.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
 	}
 	if kc.AttestedClientCAFile != "" {
-		caPEM, err := os.ReadFile(kc.AttestedClientCAFile)
-		if err != nil {
-			return nil, "", nil, fmt.Errorf("read attested KES client CA: %w", err)
-		}
-		clientCAs := x509.NewCertPool()
-		if !clientCAs.AppendCertsFromPEM(caPEM) {
-			return nil, "", nil, errors.New(
-				"attested KES client CA contains no certificates",
+		base.ClientAuth = tls.RequireAndVerifyClientCert
+	}
+	reloader, err := tlsreload.New(tlsreload.Config{
+		CertFile:     kc.AttestedTLSCertFile,
+		KeyFile:      kc.AttestedTLSKeyFile,
+		ClientCAFile: kc.AttestedClientCAFile,
+		Base:         base,
+		// The key file keeps the secret-file checks: a regular file, not a
+		// symlink, readable by its owner only.
+		ReadKey:       bursa.ReadSecretKeyFile,
+		LoadClientCAs: tlsreload.LoadCertPoolStrict,
+		OnKeypair: func(kp tlsreload.Keypair) {
+			logger.Info(
+				"attested KES server certificate public key",
+				"server_spki_sha256", kp.SPKISHA256,
 			)
-		}
-		tlsCfg.ClientCAs = clientCAs
-		tlsCfg.ClientAuth = tls.RequireAndVerifyClientCert
+		},
+		Logger: logger,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("attested KES TLS: %w", err)
 	}
 	ln, err := net.Listen("tcp", kc.AttestedListenAddress)
 	if err != nil {
-		return nil, "", nil, err
+		return nil, nil, err
 	}
-	return tls.NewListener(ln, tlsCfg), fingerprint, identity, nil
+	return tls.NewListener(ln, reloader.TLSConfig()), reloader, nil
 }
 
-// stagedKeyAttestationIdentity picks the key that signs staged-key
-// attestations: the configured ML-DSA-65 key when set, else the attested
-// listener's TLS key. Either may be nil.
-func stagedKeyAttestationIdentity(configured, tlsKey crypto.Signer) crypto.Signer {
+// stagedKeyAttestationSource picks the key that signs staged-key
+// attestations: the configured ML-DSA-65 key when set, else the key the
+// attested listener serves at the time of each attestation, so it follows a
+// rotated TLS key without waiting for a handshake. It returns nil when there
+// is neither.
+func stagedKeyAttestationSource(
+	configured crypto.Signer,
+	attestedTLS *tlsreload.Reloader,
+) func() crypto.Signer {
 	if configured != nil {
-		return configured
+		return func() crypto.Signer { return configured }
 	}
-	return tlsKey
+	if attestedTLS == nil {
+		return nil
+	}
+	return func() crypto.Signer { return attestedTLS.Keypair().Signer }
 }
 
 var errStagedKeySeedFormat = fmt.Errorf(
@@ -961,8 +948,10 @@ func kesAgentProfiles(
 			MaxClockSkew:      kc.MaxClockSkew,
 			GuardFile:         kc.GuardFile,
 
-			ControlClientSPKISHA256: kc.ControlClientSPKISHA256,
-			SignClientSPKISHA256:    kc.SignClientSPKISHA256,
+			ControlClientSPKISHA256:  kc.ControlClientSPKISHA256,
+			SignClientSPKISHA256:     kc.SignClientSPKISHA256,
+			ControlClientCommonNames: kc.ControlClientCommonNames,
+			SignClientCommonNames:    kc.SignClientCommonNames,
 		}, "kes_agent")
 		if err != nil {
 			return nil, err
@@ -975,9 +964,11 @@ func kesAgentProfiles(
 		kc.GuardFile != "" || kc.ShelleyStartTime != "" ||
 		kc.ShelleyStartSlot != 0 || kc.MaxClockSkew != "" ||
 		len(kc.ControlClientSPKISHA256) > 0 ||
-		len(kc.SignClientSPKISHA256) > 0 {
+		len(kc.SignClientSPKISHA256) > 0 ||
+		len(kc.ControlClientCommonNames) > 0 ||
+		len(kc.SignClientCommonNames) > 0 {
 		return nil, errors.New(
-			"kes_agent.profiles replaces cold_vkey_file, cold_vkey_hex, system_start, network_magic, shelley_start_slot, shelley_start_time, slots_per_kes_period, max_clock_skew, guard_file, control_client_spki_sha256 and sign_client_spki_sha256; set them in each profile",
+			"kes_agent.profiles replaces cold_vkey_file, cold_vkey_hex, system_start, network_magic, shelley_start_slot, shelley_start_time, slots_per_kes_period, max_clock_skew, guard_file, control_client_common_names, sign_client_common_names, control_client_spki_sha256 and sign_client_spki_sha256; set them in each profile",
 		)
 	}
 	// slot_length and max_kes_evolutions carry config defaults, so only a
@@ -1078,6 +1069,20 @@ func kesAgentProfile(
 	if err != nil {
 		return kesagent.ProfileConfig{}, err
 	}
+	controlNames, err := parseCommonNameList(
+		field+".control_client_common_names",
+		pc.ControlClientCommonNames,
+	)
+	if err != nil {
+		return kesagent.ProfileConfig{}, err
+	}
+	signNames, err := parseCommonNameList(
+		field+".sign_client_common_names",
+		pc.SignClientCommonNames,
+	)
+	if err != nil {
+		return kesagent.ProfileConfig{}, err
+	}
 	return kesagent.ProfileConfig{
 		Name:              pc.Name,
 		ControlClientSPKI: control,
@@ -1092,6 +1097,9 @@ func kesAgentProfile(
 		MaxClockSkew:      maxClockSkew,
 		ColdVKey:          coldVKey,
 		GuardPath:         pc.GuardFile,
+
+		ControlClientCommonNames: controlNames,
+		SignClientCommonNames:    signNames,
 	}, nil
 }
 
@@ -1214,30 +1222,19 @@ func validateControlSocketMode(mode os.FileMode) error {
 
 // validateRemoteClientTransport refuses a remote client list unless the
 // attested listener is TLS with client certificate verification, the only
-// transport on which a client can be pinned.
+// transport on which a client can be identified.
 func validateRemoteClientTransport(kc config.KESAgentConfig) error {
-	field := ""
-	switch {
-	case len(kc.SignClientSPKISHA256) > 0:
-		field = "kes_agent.sign_client_spki_sha256"
-	case len(kc.ControlClientSPKISHA256) > 0:
-		field = "kes_agent.control_client_spki_sha256"
-	default:
-		for i, pc := range kc.Profiles {
-			switch {
-			case len(pc.SignClientSPKISHA256) > 0:
-				field = fmt.Sprintf(
-					"kes_agent.profiles[%d].sign_client_spki_sha256", i,
-				)
-			case len(pc.ControlClientSPKISHA256) > 0:
-				field = fmt.Sprintf(
-					"kes_agent.profiles[%d].control_client_spki_sha256", i,
-				)
-			}
-			if field != "" {
-				break
-			}
+	field := remoteClientListField("kes_agent", config.KESAgentProfileConfig{
+		ControlClientSPKISHA256:  kc.ControlClientSPKISHA256,
+		SignClientSPKISHA256:     kc.SignClientSPKISHA256,
+		ControlClientCommonNames: kc.ControlClientCommonNames,
+		SignClientCommonNames:    kc.SignClientCommonNames,
+	})
+	for i, pc := range kc.Profiles {
+		if field != "" {
+			break
 		}
+		field = remoteClientListField(fmt.Sprintf("kes_agent.profiles[%d]", i), pc)
 	}
 	if field == "" {
 		return nil
@@ -1252,6 +1249,22 @@ func validateRemoteClientTransport(kc config.KESAgentConfig) error {
 	return nil
 }
 
+// remoteClientListField names the first remote client list pc sets, prefixed
+// by its config path, or returns "".
+func remoteClientListField(prefix string, pc config.KESAgentProfileConfig) string {
+	switch {
+	case len(pc.SignClientSPKISHA256) > 0:
+		return prefix + ".sign_client_spki_sha256"
+	case len(pc.ControlClientSPKISHA256) > 0:
+		return prefix + ".control_client_spki_sha256"
+	case len(pc.SignClientCommonNames) > 0:
+		return prefix + ".sign_client_common_names"
+	case len(pc.ControlClientCommonNames) > 0:
+		return prefix + ".control_client_common_names"
+	}
+	return ""
+}
+
 // parseSPKIList decodes SHA-256 SubjectPublicKeyInfo digests, each exactly 32
 // bytes as hex. Case is ignored; field names errors with the config path.
 func parseSPKIList(field string, entries []string) ([][sha256.Size]byte, error) {
@@ -1264,6 +1277,21 @@ func parseSPKIList(field string, entries []string) ([][sha256.Size]byte, error) 
 			)
 		}
 		out = append(out, [sha256.Size]byte(raw))
+	}
+	return out, nil
+}
+
+// parseCommonNameList checks a client CommonName list: every entry must name
+// something once surrounding space is trimmed. Matching is exact and
+// case-sensitive.
+func parseCommonNameList(field string, entries []string) ([]string, error) {
+	out := make([]string, 0, len(entries))
+	for i, entry := range entries {
+		name := strings.TrimSpace(entry)
+		if name == "" {
+			return nil, fmt.Errorf("%s[%d] must not be empty", field, i)
+		}
+		out = append(out, name)
 	}
 	return out, nil
 }

@@ -26,6 +26,9 @@ signer:
   jwt_audience: "bursa-signer"             # env: SIGNER_JWT_AUDIENCE
 
   # --- TLS (server-side). Both files required together. ---
+  # The certificate, key and client_ca_cert are reloaded at the next handshake
+  # after they change; a file that fails to load is logged and the previous one
+  # stays in use.
   tls_cert_file: "/etc/bursa/signer/tls/server.crt"  # env: SIGNER_TLS_CERT_FILE
   tls_key_file: "/etc/bursa/signer/tls/server.key"   # env: SIGNER_TLS_KEY_FILE
   # require_hybrid_tls: false   # env: SIGNER_REQUIRE_HYBRID_TLS
@@ -42,6 +45,10 @@ signer:
   #   true  -> every connection MUST present a verified client cert.
   #   false -> client cert optional; connections without one fall through to
   #            the next configured auth mode.
+  # require_cn_only_subject: false   # env: SIGNER_REQUIRE_CN_ONLY_SUBJECT
+  #   true -> a certificate whose caller is its CN (no URI or DNS SAN) must
+  #           have a subject of exactly one CN and no other attribute.
+  #           Needs client_ca_cert.
 
   # --- Authorized-keys request signing ---
   # Each caller signs the canonical string

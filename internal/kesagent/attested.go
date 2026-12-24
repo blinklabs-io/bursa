@@ -287,12 +287,12 @@ func NewAttestationRequest() (AttestationRequest, error) {
 	return req, nil
 }
 
-// ServeAttestedService serves sign sessions, and control sessions to clients
-// pinned in a profile's role-specific client list. The listener may be TCP or
-// another stream transport. By default every accepted connection must be a TLS
-// connection with a verified client certificate; cfg.ClientCertOptional
-// relaxes the certificate requirement and cfg.Plaintext serves plain
-// connections.
+// ServeAttestedService serves sign and control sessions to clients a
+// profile's role-specific client lists name, by public key or CommonName. The
+// listener may be TCP or another stream transport. By default every accepted
+// connection must be a TLS connection with a verified client certificate;
+// cfg.ClientCertOptional relaxes the certificate requirement and
+// cfg.Plaintext serves plain connections.
 func (a *Agent) ServeAttestedService(
 	ctx context.Context,
 	ln net.Listener,
@@ -547,13 +547,13 @@ func (a *Agent) serveAttestedConn(
 	conn net.Conn,
 	cfg AttestedServiceConfig,
 ) {
-	fingerprint := peerSPKIFingerprint(conn)
+	peer := peerIdentity(conn)
 	a.serveAttestedConnAuthorized(
 		ctx,
 		conn,
 		cfg,
-		a.signProfilesFor(fingerprint),
-		a.controlProfilesFor(fingerprint),
+		a.signProfilesFor(peer),
+		a.controlProfilesFor(peer),
 	)
 }
 

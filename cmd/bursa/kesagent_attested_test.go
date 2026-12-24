@@ -19,6 +19,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"log/slog"
 	"net"
 	"os"
 	"strings"
@@ -41,7 +42,7 @@ func TestAttestedListenerPlaintextRefusesTLSFiles(t *testing.T) {
 	for name, kc := range cases {
 		kc.AttestedListenAddress = "127.0.0.1:0"
 		kc.AttestedPlaintext = true
-		ln, _, _, err := attestedListener(kc)
+		ln, _, err := attestedListener(kc, slog.Default())
 		if err == nil {
 			_ = ln.Close()
 			t.Fatalf("%s: plaintext with a TLS file was accepted", name)
@@ -51,10 +52,10 @@ func TestAttestedListenerPlaintextRefusesTLSFiles(t *testing.T) {
 
 func TestAttestedListenerPlaintextServesPlainTCP(t *testing.T) {
 	t.Parallel()
-	ln, _, _, err := attestedListener(config.KESAgentConfig{
+	ln, _, err := attestedListener(config.KESAgentConfig{
 		AttestedListenAddress: "127.0.0.1:0",
 		AttestedPlaintext:     true,
-	})
+	}, slog.Default())
 	if err != nil {
 		t.Fatalf("attestedListener: %v", err)
 	}
@@ -85,10 +86,10 @@ func TestAttestedListenerPlaintextServesPlainTCP(t *testing.T) {
 func TestAttestedListenerTLSRequiresCertAndKey(t *testing.T) {
 	t.Parallel()
 	certFile, _ := writeConfidentialSpaceTLSFixture(t)
-	ln, _, _, err := attestedListener(config.KESAgentConfig{
+	ln, _, err := attestedListener(config.KESAgentConfig{
 		AttestedListenAddress: "127.0.0.1:0",
 		AttestedTLSCertFile:   certFile,
-	})
+	}, slog.Default())
 	if err == nil {
 		_ = ln.Close()
 		t.Fatal("TLS listener without a key was accepted")
@@ -138,11 +139,11 @@ func acceptHandshake(t *testing.T, ln net.Listener) (error, int) {
 func TestAttestedListenerTLSWithoutClientCAAcceptsNoCert(t *testing.T) {
 	t.Parallel()
 	certFile, keyFile := writeConfidentialSpaceTLSFixture(t)
-	ln, _, _, err := attestedListener(config.KESAgentConfig{
+	ln, _, err := attestedListener(config.KESAgentConfig{
 		AttestedListenAddress: "127.0.0.1:0",
 		AttestedTLSCertFile:   certFile,
 		AttestedTLSKeyFile:    keyFile,
-	})
+	}, slog.Default())
 	if err != nil {
 		t.Fatalf("TLS listener without a client CA refused: %v", err)
 	}
@@ -186,12 +187,12 @@ func TestAttestedListenerRequireHybridTLS(t *testing.T) {
 	t.Parallel()
 	certFile, keyFile := writeConfidentialSpaceTLSFixture(t)
 	listen := func(require bool) net.Listener {
-		ln, _, _, err := attestedListener(config.KESAgentConfig{
+		ln, _, err := attestedListener(config.KESAgentConfig{
 			AttestedListenAddress:    "127.0.0.1:0",
 			AttestedTLSCertFile:      certFile,
 			AttestedTLSKeyFile:       keyFile,
 			AttestedRequireHybridTLS: require,
-		})
+		}, slog.Default())
 		if err != nil {
 			t.Fatalf("attestedListener: %v", err)
 		}
@@ -216,11 +217,11 @@ func TestAttestedListenerRequireHybridTLS(t *testing.T) {
 
 func TestAttestedListenerRequireHybridTLSRefusesPlaintext(t *testing.T) {
 	t.Parallel()
-	ln, _, _, err := attestedListener(config.KESAgentConfig{
+	ln, _, err := attestedListener(config.KESAgentConfig{
 		AttestedListenAddress:    "127.0.0.1:0",
 		AttestedPlaintext:        true,
 		AttestedRequireHybridTLS: true,
-	})
+	}, slog.Default())
 	if err == nil {
 		_ = ln.Close()
 		t.Fatal("attested_require_hybrid_tls with attested_plaintext was accepted")
@@ -233,12 +234,12 @@ func TestAttestedListenerRequireHybridTLSRefusesPlaintext(t *testing.T) {
 func TestAttestedListenerTLSWithClientCARefusesNoCert(t *testing.T) {
 	t.Parallel()
 	certFile, keyFile := writeConfidentialSpaceTLSFixture(t)
-	ln, _, _, err := attestedListener(config.KESAgentConfig{
+	ln, _, err := attestedListener(config.KESAgentConfig{
 		AttestedListenAddress: "127.0.0.1:0",
 		AttestedTLSCertFile:   certFile,
 		AttestedTLSKeyFile:    keyFile,
 		AttestedClientCAFile:  certFile,
-	})
+	}, slog.Default())
 	if err != nil {
 		t.Fatalf("attestedListener: %v", err)
 	}
@@ -250,19 +251,21 @@ func TestAttestedListenerTLSWithClientCARefusesNoCert(t *testing.T) {
 
 // TestAttestedListenerPinMatchesServedCert checks that the reported pin is the
 // SHA-256 SPKI of the certificate the listener serves, even when the
-// certificate file changes after the listener has loaded it.
+// certificate file is replaced by one that does not match the key: the
+// listener keeps serving the pair it loaded.
 func TestAttestedListenerPinMatchesServedCert(t *testing.T) {
 	t.Parallel()
 	certFile, keyFile := writeConfidentialSpaceTLSFixture(t)
-	ln, pin, _, err := attestedListener(config.KESAgentConfig{
+	ln, attestedTLS, err := attestedListener(config.KESAgentConfig{
 		AttestedListenAddress: "127.0.0.1:0",
 		AttestedTLSCertFile:   certFile,
 		AttestedTLSKeyFile:    keyFile,
-	})
+	}, slog.Default())
 	if err != nil {
 		t.Fatalf("attestedListener: %v", err)
 	}
 	defer ln.Close()
+	pin := attestedTLS.Keypair().SPKISHA256
 	otherCert, _ := writeConfidentialSpaceTLSFixture(t)
 	other, err := os.ReadFile(otherCert)
 	if err != nil {
@@ -303,16 +306,16 @@ func TestAttestedListenerPinMatchesServedCert(t *testing.T) {
 
 func TestAttestedListenerPlaintextHasNoPin(t *testing.T) {
 	t.Parallel()
-	ln, pin, _, err := attestedListener(config.KESAgentConfig{
+	ln, attestedTLS, err := attestedListener(config.KESAgentConfig{
 		AttestedListenAddress: "127.0.0.1:0",
 		AttestedPlaintext:     true,
-	})
+	}, slog.Default())
 	if err != nil {
 		t.Fatalf("attestedListener: %v", err)
 	}
 	defer ln.Close()
-	if pin != "" {
-		t.Fatalf("plaintext listener reported pin %q", pin)
+	if attestedTLS != nil {
+		t.Fatalf("plaintext listener reported pin %q", attestedTLS.Keypair().SPKISHA256)
 	}
 }
 
@@ -351,15 +354,17 @@ func TestAttestedServiceConfigTransport(t *testing.T) {
 func TestAttestedListenerIdentityAttestsUnderTheLoggedPin(t *testing.T) {
 	t.Parallel()
 	certFile, keyFile := writeConfidentialSpaceTLSFixture(t)
-	ln, pin, identity, err := attestedListener(config.KESAgentConfig{
+	ln, attestedTLS, err := attestedListener(config.KESAgentConfig{
 		AttestedListenAddress: "127.0.0.1:0",
 		AttestedTLSCertFile:   certFile,
 		AttestedTLSKeyFile:    keyFile,
-	})
+	}, slog.Default())
 	if err != nil {
 		t.Fatalf("attestedListener: %v", err)
 	}
 	defer ln.Close()
+	pin := attestedTLS.Keypair().SPKISHA256
+	identity := stagedKeyAttestationSource(nil, attestedTLS)()
 	if identity == nil {
 		t.Fatal("attestedListener returned no attestation key for a TLS listener")
 	}

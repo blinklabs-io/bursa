@@ -21,6 +21,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -185,11 +186,13 @@ func TestMTLSAuthenticator_NoCert(t *testing.T) {
 func TestMTLSAuthenticator_NoIdentity(t *testing.T) {
 	a := NewMTLSAuthenticator()
 	req := httptest.NewRequest(http.MethodGet, "/v1/keys", nil)
+	leaf := &x509.Certificate{Subject: pkix.Name{}}
 	req.TLS = &tls.ConnectionState{
-		PeerCertificates: []*x509.Certificate{{Subject: pkix.Name{}}},
+		PeerCertificates: []*x509.Certificate{leaf},
+		VerifiedChains:   [][]*x509.Certificate{{leaf}},
 	}
 	_, ok, err := a.Authenticate(req)
-	if !ok || err == nil {
+	if !ok || !errors.Is(err, errNoCertIdentity) {
 		t.Fatalf(
 			"expected reject (ok=true,err!=nil), got ok=%v err=%v",
 			ok,
@@ -388,4 +391,136 @@ func doTLSGet(
 func writeFile(t *testing.T, path string, data []byte) error {
 	t.Helper()
 	return os.WriteFile(path, data, 0o600)
+}
+
+// verifiedState is the connection state crypto/tls leaves after verifying
+// leaf against the client CAs.
+func verifiedState(leaf *x509.Certificate) *tls.ConnectionState {
+	return &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{leaf},
+		VerifiedChains:   [][]*x509.Certificate{{leaf}},
+	}
+}
+
+// A peer certificate the TLS stack did not verify (as under
+// RequestClientCert or RequireAnyClientCert) is refused, not mapped to a
+// caller and not passed over to a weaker scheme.
+func TestMTLSAuthenticatorRefusesUnverifiedCert(t *testing.T) {
+	t.Parallel()
+	req := httptest.NewRequest(http.MethodGet, "/v1/keys", nil)
+	req.TLS = &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{
+			{Subject: pkix.Name{CommonName: "client-alice"}},
+		},
+	}
+	caller, ok, err := NewMTLSAuthenticator().Authenticate(req)
+	if !ok || !errors.Is(err, errUnverifiedClientCert) || caller != "" {
+		t.Fatalf("got caller=%q ok=%v err=%v; want refusal", caller, ok, err)
+	}
+}
+
+// The caller comes from the verified chain's leaf.
+func TestMTLSAuthenticatorUsesVerifiedLeaf(t *testing.T) {
+	t.Parallel()
+	req := httptest.NewRequest(http.MethodGet, "/v1/keys", nil)
+	req.TLS = verifiedState(&x509.Certificate{
+		Subject: pkix.Name{CommonName: "client-alice"},
+	})
+	caller, ok, err := NewMTLSAuthenticator().Authenticate(req)
+	if !ok || err != nil || caller != "client-alice" {
+		t.Fatalf("got caller=%q ok=%v err=%v", caller, ok, err)
+	}
+}
+
+func TestMTLSAuthenticatorRequireCNOnlySubject(t *testing.T) {
+	t.Parallel()
+	ca := makeCA(t)
+	spiffe, _ := url.Parse("spiffe://example.org/client")
+	cases := []struct {
+		name   string
+		mutate func(*x509.Certificate)
+		caller string
+		strict bool // refused with the option; every case is admitted without
+	}{
+		{
+			name: "cn only",
+			mutate: func(c *x509.Certificate) {
+				c.Subject = pkix.Name{CommonName: "alice"}
+			},
+			caller: "alice",
+		},
+		{
+			name: "cn with organization",
+			mutate: func(c *x509.Certificate) {
+				c.Subject = pkix.Name{CommonName: "alice", Organization: []string{"other"}}
+			},
+			caller: "alice", strict: true,
+		},
+		{
+			name: "cn with organizational unit",
+			mutate: func(c *x509.Certificate) {
+				c.Subject = pkix.Name{CommonName: "alice", OrganizationalUnit: []string{"ops"}}
+			},
+			caller: "alice", strict: true,
+		},
+		{
+			name: "cn with country",
+			mutate: func(c *x509.Certificate) {
+				c.Subject = pkix.Name{CommonName: "alice", Country: []string{"US"}}
+			},
+			caller: "alice", strict: true,
+		},
+		{
+			name: "two common names",
+			mutate: func(c *x509.Certificate) {
+				// ExtraNames replaces CommonName when it names the same
+				// attribute, so both CNs go there. Go keeps the last.
+				cn := asn1.ObjectIdentifier{2, 5, 4, 3}
+				c.Subject = pkix.Name{ExtraNames: []pkix.AttributeTypeAndValue{
+					{Type: cn, Value: "alice"},
+					{Type: cn, Value: "admin"},
+				}}
+			},
+			caller: "admin", strict: true,
+		},
+		{
+			name: "uri san with organization",
+			mutate: func(c *x509.Certificate) {
+				c.URIs = []*url.URL{spiffe}
+				c.Subject = pkix.Name{CommonName: "alice", Organization: []string{"o"}}
+			},
+			caller: "spiffe://example.org/client",
+		},
+		{
+			name: "dns san with organizational unit",
+			mutate: func(c *x509.Certificate) {
+				c.DNSNames = []string{"host.example"}
+				c.Subject = pkix.Name{CommonName: "alice", OrganizationalUnit: []string{"ou"}}
+			},
+			caller: "host.example",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequest(http.MethodGet, "/v1/keys", nil)
+			req.TLS = verifiedState(makeLeaf(t, ca, tc.mutate).cert)
+
+			caller, ok, err := NewMTLSAuthenticator().Authenticate(req)
+			if !ok || err != nil || caller != tc.caller {
+				t.Fatalf("default: caller=%q ok=%v err=%v, want %q", caller, ok, err, tc.caller)
+			}
+			caller, ok, err = NewMTLSAuthenticator(WithRequireCNOnlySubject()).
+				Authenticate(req)
+			if tc.strict {
+				if !ok || !errors.Is(err, errCertSubjectNotCNOnly) || caller != "" {
+					t.Fatalf("strict: caller=%q ok=%v err=%v, want refusal", caller, ok, err)
+				}
+				return
+			}
+			if !ok || err != nil || caller != tc.caller {
+				t.Fatalf("strict: caller=%q ok=%v err=%v, want %q", caller, ok, err, tc.caller)
+			}
+		})
+	}
 }

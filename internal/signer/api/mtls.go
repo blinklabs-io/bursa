@@ -19,6 +19,17 @@ import (
 	"errors"
 	"net/http"
 	"os"
+
+	"github.com/blinklabs-io/bursa/internal/tlsreload"
+)
+
+var (
+	errUnverifiedClientCert = errors.New(
+		"client certificate was not verified",
+	)
+	errCertSubjectNotCNOnly = errors.New(
+		"client certificate subject is not CommonName-only",
+	)
 )
 
 // LoadClientCAPool reads a PEM bundle of CA certificate(s) used to verify TLS
@@ -37,32 +48,60 @@ func LoadClientCAPool(pemPath string) (*x509.CertPool, error) {
 }
 
 // mtlsAuthenticator derives the caller identity from a verified TLS client
-// certificate. The certificate chain is already verified by the TLS stack
-// (crypto/tls ClientCAs + ClientAuth RequireAndVerifyClientCert or
-// VerifyClientCertIfGiven), so a non-empty r.TLS.PeerCertificates is trusted:
-// this Authenticator only maps the verified leaf to a caller subject.
+// certificate. The TLS stack verifies the chain (crypto/tls ClientCAs +
+// ClientAuth RequireAndVerifyClientCert or VerifyClientCertIfGiven) and records
+// it in r.TLS.VerifiedChains; this Authenticator only maps that verified leaf
+// to a caller subject. A peer certificate the stack did not verify, which
+// those ClientAuth modes never admit, is refused rather than trusted.
 //
 // When RequireAndVerifyClientCert is configured, every connection carries a
 // verified cert, so mTLS placed first in the chain always wins over JWT /
 // request-signing — a transport-level identity that a captured bearer token
 // cannot override. When only VerifyClientCertIfGiven is configured, a
 // connection without a client cert falls through to the next scheme.
-type mtlsAuthenticator struct{}
+type mtlsAuthenticator struct {
+	requireCNOnlySubject bool
+}
+
+// MTLSOption configures NewMTLSAuthenticator.
+type MTLSOption func(*mtlsAuthenticator)
+
+// WithRequireCNOnlySubject refuses a certificate whose caller is its Subject
+// CommonName unless the subject is exactly one CommonName with no other
+// attribute (tlsreload.CommonNameOnlySubject).
+// Certificates named by a URI or DNS SAN are unaffected.
+func WithRequireCNOnlySubject() MTLSOption {
+	return func(a *mtlsAuthenticator) { a.requireCNOnlySubject = true }
+}
 
 // NewMTLSAuthenticator returns an Authenticator that maps a verified TLS client
 // certificate to a caller.
-func NewMTLSAuthenticator() Authenticator { return mtlsAuthenticator{} }
+func NewMTLSAuthenticator(opts ...MTLSOption) Authenticator {
+	a := mtlsAuthenticator{}
+	for _, opt := range opts {
+		opt(&a)
+	}
+	return a
+}
 
-func (mtlsAuthenticator) Authenticate(r *http.Request) (string, bool, error) {
+func (a mtlsAuthenticator) Authenticate(r *http.Request) (string, bool, error) {
 	if r == nil {
 		return "", true, errNilRequest
 	}
 	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 		return "", false, nil
 	}
-	caller := callerFromCert(r.TLS.PeerCertificates[0])
+	if len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
+		return "", true, errUnverifiedClientCert
+	}
+	leaf := r.TLS.VerifiedChains[0][0]
+	caller := callerFromCert(leaf)
 	if caller == "" {
 		return "", true, errNoCertIdentity
+	}
+	if a.requireCNOnlySubject && len(leaf.URIs) == 0 &&
+		len(leaf.DNSNames) == 0 && !tlsreload.CommonNameOnlySubject(leaf) {
+		return "", true, errCertSubjectNotCNOnly
 	}
 	return caller, true, nil
 }

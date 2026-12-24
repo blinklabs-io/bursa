@@ -70,9 +70,10 @@ type Agent struct {
 	profiles []*profile
 	byName   map[string]*profile
 
-	// stagedKeyIdentity signs staged-key attestations. Unset, gen-staged-key
-	// replies carry none. It is set before the control listeners are served.
-	stagedKeyIdentity atomic.Pointer[crypto.Signer]
+	// stagedKeyIdentity returns the key that signs staged-key attestations.
+	// Unset, gen-staged-key replies carry none. It is set before the control
+	// listeners are served.
+	stagedKeyIdentity atomic.Pointer[func() crypto.Signer]
 
 	now func() time.Time // injectable clock (tests); profiles read it
 }
@@ -84,7 +85,20 @@ func (a *Agent) SetStagedKeyIdentity(identity crypto.Signer) {
 		a.stagedKeyIdentity.Store(nil)
 		return
 	}
-	a.stagedKeyIdentity.Store(&identity)
+	a.SetStagedKeyIdentitySource(func() crypto.Signer { return identity })
+}
+
+// SetStagedKeyIdentitySource sets a function returning the key that signs
+// each staged-key attestation, for a key that can change while the agent runs,
+// such as a reloaded TLS key. It is called once per attestation, so one key
+// both names and signs it. A nil function, or one returning nil, disables
+// attestations.
+func (a *Agent) SetStagedKeyIdentitySource(source func() crypto.Signer) {
+	if source == nil {
+		a.stagedKeyIdentity.Store(nil)
+		return
+	}
+	a.stagedKeyIdentity.Store(&source)
 }
 
 // attestStagedKey signs vkey for p, or returns nil when no identity is set.
@@ -92,12 +106,16 @@ func (a *Agent) attestStagedKey(
 	p *profile,
 	vkey []byte,
 ) (*wire.StagedKeyAttestation, error) {
-	identity := a.stagedKeyIdentity.Load()
+	source := a.stagedKeyIdentity.Load()
+	if source == nil {
+		return nil, nil
+	}
+	identity := (*source)()
 	if identity == nil {
 		return nil, nil
 	}
 	coldHash := backend.HashPublicKey(p.cfg.ColdVKey)
-	return wire.SignStagedKey(*identity, p.cfg.Name, vkey, coldHash[:])
+	return wire.SignStagedKey(identity, p.cfg.Name, vkey, coldHash[:])
 }
 
 // New constructs an Agent, validating configuration and opening every

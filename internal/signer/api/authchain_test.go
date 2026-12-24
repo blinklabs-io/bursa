@@ -99,11 +99,13 @@ func newACLServer(
 	}
 }
 
+// certWithCN is the state crypto/tls leaves after verifying a client
+// certificate: the peer certificate and a verified chain starting with it.
 func certWithCN(cn string) *tls.ConnectionState {
+	leaf := &x509.Certificate{Subject: pkix.Name{CommonName: cn}}
 	return &tls.ConnectionState{
-		PeerCertificates: []*x509.Certificate{
-			{Subject: pkix.Name{CommonName: cn}},
-		},
+		PeerCertificates: []*x509.Certificate{leaf},
+		VerifiedChains:   [][]*x509.Certificate{{leaf}},
 	}
 }
 
