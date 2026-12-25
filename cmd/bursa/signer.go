@@ -206,9 +206,11 @@ func newSignerTLSConfig(cfg config.SignerConfig) *tls.Config {
 // runs: each handshake picks up a changed file, and one that fails to load is
 // logged while the previous certificate or CA bundle stays in use. A file
 // that fails at startup is an error. The key keeps the plain read
-// tls.LoadX509KeyPair does and the CA bundle keeps api.LoadClientCAPool, so a
-// deployment whose key is a symlink or group-readable, or whose bundle holds
-// other PEM blocks, keeps starting.
+// tls.LoadX509KeyPair does, so a deployment whose key is a symlink or
+// group-readable keeps starting. The CA bundle may hold the PEM blocks
+// api.LoadClientCAPool skips, but every block must be complete and every
+// certificate must parse, at startup and on reload alike, so a bundle caught
+// halfway through a rewrite never replaces the pool with a subset of its CAs.
 func newSignerServerTLS(
 	sc config.SignerConfig,
 	logger *slog.Logger,
@@ -222,7 +224,7 @@ func newSignerServerTLS(
 		KeyFile:       sc.TLSKeyFile,
 		Base:          base,
 		ReadKey:       os.ReadFile,
-		LoadClientCAs: api.LoadClientCAPool,
+		LoadClientCAs: tlsreload.LoadCertPoolSkipOther,
 		Logger:        logger,
 	}
 	if sc.ClientCACert != "" {

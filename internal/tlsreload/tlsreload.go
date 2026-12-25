@@ -300,10 +300,11 @@ func (r *Reloader) TLSConfig() *tls.Config {
 
 // LoadCertPoolStrict reads a PEM bundle of CA certificates. Unlike
 // x509.CertPool.AppendCertsFromPEM it refuses a block that is not a
-// CERTIFICATE, a certificate that does not parse, and a block that does not
-// decode, such as one cut off before its end line, so a malformed or
-// half-written bundle is an error rather than a pool missing some of its CAs.
-// Text outside PEM blocks is ignored.
+// CERTIFICATE, a certificate that does not parse, a block that does not
+// decode, such as one cut off before its end line, and a bundle that ends in
+// part of a BEGIN line, so a malformed or half-written bundle is an error
+// rather than a pool missing some of its CAs. Other text outside PEM blocks is
+// ignored, except that a line after the last block may not start with "-".
 func LoadCertPoolStrict(path string) (*x509.CertPool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -314,15 +315,35 @@ func LoadCertPoolStrict(path string) (*x509.CertPool, error) {
 
 // ParseCertPoolStrict is LoadCertPoolStrict on a bundle already read.
 func ParseCertPoolStrict(data []byte) (*x509.CertPool, error) {
+	return parseCertPool(data, false)
+}
+
+// LoadCertPoolSkipOther is LoadCertPoolStrict for a bundle that may also hold
+// blocks x509.CertPool.AppendCertsFromPEM skips: those that are not a
+// CERTIFICATE or that carry PEM headers. Such a block is skipped only once it
+// has decoded whole; every other check of LoadCertPoolStrict still applies.
+func LoadCertPoolSkipOther(path string) (*x509.CertPool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return parseCertPool(data, true)
+}
+
+func parseCertPool(data []byte, skipOther bool) (*x509.CertPool, error) {
 	pool := x509.NewCertPool()
-	n := 0
-	for rest := data; ; {
-		var block *pem.Block
-		block, rest = pem.Decode(rest)
+	n, certs := 0, 0
+	tail := data
+	for {
+		block, rest := pem.Decode(tail)
 		if block == nil {
 			break
 		}
+		tail = rest
 		n++
+		if skipOther && (block.Type != "CERTIFICATE" || len(block.Headers) != 0) {
+			continue
+		}
 		if block.Type != "CERTIFICATE" {
 			return nil, fmt.Errorf("PEM block %d is %q, not CERTIFICATE", n, block.Type)
 		}
@@ -331,6 +352,7 @@ func ParseCertPoolStrict(data []byte) (*x509.CertPool, error) {
 			return nil, fmt.Errorf("PEM block %d: %w", n, err)
 		}
 		pool.AddCert(cert)
+		certs++
 	}
 	// pem.Decode skips a block it cannot decode and moves on to the next
 	// BEGIN line, so a malformed or truncated block shows only as a BEGIN
@@ -341,10 +363,22 @@ func ParseCertPoolStrict(data []byte) (*x509.CertPool, error) {
 			begins-n, begins,
 		)
 	}
-	if n == 0 {
+	// A bundle read while the next block's BEGIN line is still being written
+	// ends in "-", "---" or "-----BEGIN", which pemBeginLines does not count
+	// as a header and pem.Decode leaves in the tail.
+	if dashLine(tail) {
+		return nil, errors.New("PEM bundle ends in an incomplete block")
+	}
+	if certs == 0 {
 		return nil, errors.New("no certificates found")
 	}
 	return pool, nil
+}
+
+// dashLine reports whether any line of data starts with "-".
+func dashLine(data []byte) bool {
+	return bytes.HasPrefix(data, []byte("-")) ||
+		bytes.Contains(data, []byte("\n-"))
 }
 
 // pemBeginLines counts PEM BEGIN headers where pem.Decode looks for them: at

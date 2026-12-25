@@ -595,6 +595,13 @@ func TestParseCertPoolStrict(t *testing.T) {
 			[]byte("-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n")...),
 			b.certPEM...),
 	}
+	// A bundle read while the next BEGIN line is being written: none of these
+	// tails is a header pemBeginLines counts.
+	for _, frag := range []string{"-", "---", "-----BEG", "-----BEGIN"} {
+		bad["partial begin "+frag] = append(append([]byte{}, a.certPEM...), frag...)
+		bad["partial begin crlf "+frag] = append(
+			bytes.ReplaceAll(a.certPEM, []byte("\n"), []byte("\r\n")), frag...)
+	}
 	for name, data := range bad {
 		if _, err := ParseCertPoolStrict(data); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -613,6 +620,69 @@ func TestParseCertPoolStrict(t *testing.T) {
 		}); err != nil {
 			t.Errorf("leaf of %s: %v", ca.cert.Subject.CommonName, err)
 		}
+	}
+}
+
+// LoadCertPoolSkipOther skips the blocks AppendCertsFromPEM skips, but only
+// once they decode whole, and still refuses every incomplete or unparsable
+// certificate.
+func TestLoadCertPoolSkipOther(t *testing.T) {
+	t.Parallel()
+	a, b := newCA(t, "a"), newCA(t, "b")
+	crl := pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: []byte{1, 2, 3}})
+	withHeaders := pem.EncodeToMemory(&pem.Block{
+		Type:    "CERTIFICATE",
+		Headers: map[string]string{"Proc-Type": "4,ENCRYPTED"},
+		Bytes:   []byte{1, 2, 3},
+	})
+	key := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: []byte{1}})
+	badCert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{1, 2, 3}})
+	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	ok := map[string][]byte{
+		"overlap":                 bundle(a, b),
+		"crl block":               cat(a.certPEM, crl, b.certPEM),
+		"key block":               cat(key, a.certPEM, b.certPEM),
+		"certificate with header": cat(a.certPEM, withHeaders, b.certPEM),
+	}
+	bad := map[string][]byte{
+		"empty":            nil,
+		"only other block": crl,
+		"unparseable cert": cat(a.certPEM, badCert),
+		"truncated cert":   bundle(a, b)[:len(a.certPEM)+30],
+		"truncated crl":    cat(a.certPEM, crl[:len(crl)-8], b.certPEM),
+		"partial begin":    cat(a.certPEM, []byte("-----BEG")),
+	}
+	dir := t.TempDir()
+	load := func(name string, data []byte) (*x509.CertPool, error) {
+		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".pem")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadCertPoolSkipOther(path)
+	}
+	for name, data := range ok {
+		pool, err := load(name, data)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		for _, ca := range []issued{a, b} {
+			leaf := newClient(t, ca, pkix.Name{CommonName: "c"})
+			if _, err := leaf.cert.Verify(x509.VerifyOptions{
+				Roots:     pool,
+				KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+			}); err != nil {
+				t.Errorf("%s: leaf of %s: %v", name, ca.cert.Subject.CommonName, err)
+			}
+		}
+	}
+	for name, data := range bad {
+		if _, err := load(name, data); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := LoadCertPoolSkipOther(filepath.Join(dir, "missing.pem")); err == nil {
+		t.Error("missing file: accepted")
 	}
 }
 

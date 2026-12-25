@@ -563,13 +563,76 @@ func TestNewSignerServerTLSRefusesBadFiles(t *testing.T) {
 	if err := os.WriteFile(junk, []byte("junk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// One complete CA and the next one cut off partway.
+	partial := filepath.Join(t.TempDir(), "partial.pem")
+	replaceFile(t, partial, append(caBundle(p.oldCA), p.newCA.certPEM[:len(p.newCA.certPEM)/2]...))
 	for name, sc := range map[string]config.SignerConfig{
-		"mismatched key": {TLSCertFile: f.cert, TLSKeyFile: writeReloadFiles(t, p.serverB).key},
-		"missing cert":   {TLSCertFile: junk + ".none", TLSKeyFile: f.key},
-		"bad client CA":  {TLSCertFile: f.cert, TLSKeyFile: f.key, ClientCACert: junk},
+		"mismatched key":    {TLSCertFile: f.cert, TLSKeyFile: writeReloadFiles(t, p.serverB).key},
+		"missing cert":      {TLSCertFile: junk + ".none", TLSKeyFile: f.key},
+		"bad client CA":     {TLSCertFile: f.cert, TLSKeyFile: f.key, ClientCACert: junk},
+		"partial client CA": {TLSCertFile: f.cert, TLSKeyFile: f.key, ClientCACert: partial},
 	} {
 		if _, err := newSignerServerTLS(sc, slog.New(slog.DiscardHandler)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// signerCRLBlock is a complete PEM block of a type the signer's client CA
+// bundle may carry alongside its certificates.
+var signerCRLBlock = []byte("-----BEGIN X509 CRL-----\nanVuaw==\n-----END X509 CRL-----\n")
+
+// A client CA bundle that also carries other complete PEM blocks keeps
+// starting the signer.
+func TestNewSignerServerTLSAcceptsOtherPEMBlocks(t *testing.T) {
+	t.Parallel()
+	p := newReloadPKI(t)
+	f := writeReloadFiles(t, p.serverA)
+	replaceFile(t, f.ca, append(append(caBundle(p.oldCA), signerCRLBlock...), p.newCA.certPEM...))
+	r := newSignerRig(t, p, config.SignerConfig{
+		TLSCertFile:  f.cert,
+		TLSKeyFile:   f.key,
+		ClientCACert: f.ca,
+	}, slog.New(slog.DiscardHandler))
+	r.wantOK(t, "/v1/whoami", &p.oldClient, p.serverA, "producer-a")
+	r.wantOK(t, "/v1/whoami", &p.newClient, p.serverA, "producer-a")
+}
+
+// A client CA bundle caught halfway through a rewrite, or holding a
+// certificate that does not parse, must not replace the pool in service with
+// one missing some of its CAs; the complete bundle that follows is taken.
+func TestSignerServerTLSReloadRefusesIncompleteClientCABundle(t *testing.T) {
+	t.Parallel()
+	p := newReloadPKI(t)
+	unparsable := []byte("-----BEGIN CERTIFICATE-----\nanVuaw==\n-----END CERTIFICATE-----\n")
+	for name, tail := range map[string][]byte{
+		"truncated":     p.newCA.certPEM[:len(p.newCA.certPEM)/2],
+		"partial begin": []byte("-----BEG"),
+		"unparsable":    unparsable,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := writeReloadFiles(t, p.serverA, p.oldCA, p.newCA)
+			logs := &syncLog{}
+			r := newSignerRig(t, p, config.SignerConfig{
+				TLSCertFile:  f.cert,
+				TLSKeyFile:   f.key,
+				ClientCACert: f.ca,
+			}, logs.logger())
+
+			replaceFile(t, f.ca, append(caBundle(p.oldCA), tail...))
+			r.wantOK(t, "/v1/whoami", &p.newClient, p.serverA, "producer-a")
+			r.wantOK(t, "/v1/whoami", &p.oldClient, p.serverA, "producer-a")
+			if !strings.Contains(logs.String(), "client CA reload failed") {
+				t.Fatalf("incomplete bundle not logged:\n%s", logs)
+			}
+
+			replaceFile(t, f.ca, append(caBundle(p.newCA), signerCRLBlock...))
+			r.wantOK(t, "/v1/whoami", &p.newClient, p.serverA, "producer-a")
+			if res := r.get(t, "/v1/whoami", &p.oldClient); res.err == nil &&
+				(res.status != http.StatusUnauthorized || res.body == "producer-a") {
+				t.Fatalf("old-CA client admitted after reload: status %d body %q", res.status, res.body)
+			}
+		})
 	}
 }
