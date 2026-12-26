@@ -67,7 +67,10 @@ The caller identity is the token `sub` claim.
 Set `signer.client_ca_cert` to a PEM bundle of CA certificate(s) used to verify
 TLS client certificates. This requires server TLS (below) - the client cert is
 verified during the TLS handshake, so boot fails if `client_ca_cert` is set
-without `tls_cert_file`/`tls_key_file`.
+without `tls_cert_file`/`tls_key_file`. The bundle may carry other complete PEM
+blocks, such as an `X509 CRL`, which are skipped. A truncated block or a
+certificate that does not parse fails boot, and a changed bundle with one is
+not loaded, so the previous CAs stay in use.
 
 - `signer.require_client_cert: true` makes a verified client certificate
   mandatory on every connection (`RequireAndVerifyClientCert`); mTLS then always
