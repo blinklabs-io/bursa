@@ -44,7 +44,10 @@ func decodeHeaderBody(msg []byte) (*babbage.BabbageBlockHeaderBody, error) {
 	}
 	// The sign request is unauthenticated until routed, so refuse a wrong
 	// field count before decoding materializes one element per array item.
-	if count, ok := headerFieldCount(msg); ok && count != 10 && count != 12 {
+	// Scan only the bytes a valid body can occupy: a larger body is refused
+	// by the length bound below, and a truncated item fails the scan.
+	scan := msg[:min(len(msg), maxHeaderBodyLen)]
+	if count, ok := headerFieldCount(scan); ok && count != 10 && count != 12 {
 		return nil, fmt.Errorf(
 			"%w: cbor: expected 10 or 12 header body fields, got %d",
 			ErrInvalidHeader, count,

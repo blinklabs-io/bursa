@@ -412,6 +412,31 @@ func TestDecodeHeaderBodyRefusesOversizedArrayBeforeMaterializing(t *testing.T) 
 	}
 }
 
+// TestDecodeHeaderBodyBoundsFieldCountScan proves the field-count scan of an
+// indefinite array does not buffer a frame-sized first field: the body is
+// refused by the byte limit with a small constant allocation.
+func TestDecodeHeaderBodyBoundsFieldCountScan(t *testing.T) {
+	// Not t.Parallel: reads process-wide allocation counters (runtime.MemStats).
+	const (
+		elements   = 780_000
+		allocLimit = 1 << 18 // the unbounded scan allocates ~2 MiB here
+	)
+	msg := append([]byte{0x9f}, hostileNullArray(elements, false)...)
+	msg = append(msg, 0xff)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, err := decodeHeaderBody(msg)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "byte limit") {
+		t.Fatalf("got %v, want ErrInvalidHeader naming the byte limit", err)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > allocLimit {
+		t.Fatalf("refusing a %d byte body allocated %d bytes, want <= %d",
+			len(msg), got, allocLimit)
+	}
+}
+
 // TestDecodeHeaderBodyRefusesTaggedBodyBeforeMaterializing proves a CBOR tag
 // in front of the array cannot route around the field-count check: the tag is
 // skipped by the element decode, so a tagged body is refused outright.
