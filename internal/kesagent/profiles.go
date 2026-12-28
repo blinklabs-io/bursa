@@ -449,8 +449,9 @@ func (a *Agent) signHeaderForClient(
 	return p.signHeaderFrom(client, period, headerBody)
 }
 
-// SignHeader signs a Praos block header body with the key of the profile the
-// header names. See profile.SignHeader for the checks.
+// SignHeader signs a Praos (ten-field) or Dijkstra (twelve-field) block header
+// body with the key of the profile the header names. See profile.SignHeader for
+// the checks.
 func (a *Agent) SignHeader(period uint64, headerBody []byte) ([]byte, error) {
 	return a.signHeaderFor(nil, period, headerBody)
 }

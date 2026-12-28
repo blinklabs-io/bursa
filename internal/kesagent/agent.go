@@ -690,9 +690,10 @@ func (p *profile) Sign(period uint64, msg []byte) ([]byte, error) {
 	return p.sign(period, msg, false, localClient)
 }
 
-// SignHeader is Sign for a request that must be a Praos block header body: the
-// message has to decode as one, name a slot inside the requested period, and
-// carry the operational certificate fields and issuer key the agent installed.
+// SignHeader is Sign for a request that must be a Praos (ten-field) or
+// Dijkstra (twelve-field) block header body: the message has to decode as one,
+// name a slot inside the requested period, and carry the operational
+// certificate fields and issuer key the agent installed.
 // Sign mode serves only this entry point, so the key cannot be used as an
 // oracle for arbitrary messages.
 func (p *profile) SignHeader(period uint64, headerBody []byte) ([]byte, error) {
