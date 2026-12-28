@@ -148,6 +148,7 @@ func TestAgentSignsForEachProfileOnTwoNetworks(t *testing.T) {
 	)
 	pa := install(t, a, "pool-a", coldA, 3, 52, 5)
 	pb := install(t, a, "pool-b", coldB, 0, 25, 1)
+	pb.header.dijkstra = true
 
 	mustSign(t, a, pa, pa.header.encode(t))
 	mustSign(t, a, pb, pb.header.encode(t))

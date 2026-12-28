@@ -30,8 +30,6 @@ import (
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	"github.com/blinklabs-io/bursa/kesagent/wire"
-	"github.com/blinklabs-io/gouroboros/cbor"
-	"github.com/blinklabs-io/gouroboros/ledger/babbage"
 )
 
 // DefaultProfileName names the one profile built from a single-pool Config.
@@ -359,9 +357,9 @@ func (p *profile) hasActiveVKey(vkey []byte) bool {
 // the KES key tells those profiles apart. The full header checks run later
 // under the routed profile's lock.
 func (a *Agent) routeHeader(headerBody []byte) (*profile, error) {
-	var hb babbage.BabbageBlockHeaderBody
-	if _, err := cbor.Decode(headerBody, &hb); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
+	hb, err := decodeHeaderBody(headerBody)
+	if err != nil {
+		return nil, err
 	}
 	var match *profile
 	for _, p := range a.profiles {
@@ -451,8 +449,9 @@ func (a *Agent) signHeaderForClient(
 	return p.signHeaderFrom(client, period, headerBody)
 }
 
-// SignHeader signs a Praos block header body with the key of the profile the
-// header names. See profile.SignHeader for the checks.
+// SignHeader signs a Praos (ten-field) or Dijkstra (twelve-field) block header
+// body with the key of the profile the header names. See profile.SignHeader for
+// the checks.
 func (a *Agent) SignHeader(period uint64, headerBody []byte) ([]byte, error) {
 	return a.signHeaderFor(nil, period, headerBody)
 }
