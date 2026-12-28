@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -365,5 +366,82 @@ func TestSignHeaderAcceptsDijkstraAnnouncementSizeBounds(t *testing.T) {
 				t.Fatal("signature does not verify over original announcement body")
 			}
 		})
+	}
+}
+
+// hostileNullArray returns a definite-length CBOR array of n nulls, or the
+// indefinite-length form, which fits in a few hundred kilobytes of frame.
+func hostileNullArray(n int, indefinite bool) []byte {
+	var b []byte
+	if indefinite {
+		b = append(b, 0x9f)
+	} else {
+		b = append(b, 0x9a, byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+	}
+	b = append(b, bytes.Repeat([]byte{0xf6}, n)...)
+	if indefinite {
+		b = append(b, 0xff)
+	}
+	return b
+}
+
+// TestDecodeHeaderBodyRefusesOversizedArrayBeforeMaterializing proves the
+// field count is checked before the fields are decoded: a frame-sized array of
+// nulls is refused without allocating its elements.
+func TestDecodeHeaderBodyRefusesOversizedArrayBeforeMaterializing(t *testing.T) {
+	// Not t.Parallel: reads process-wide allocation counters (runtime.MemStats).
+	const (
+		elements   = 786_000
+		allocLimit = 1 << 20 // the old decode allocates ~24 MiB here
+	)
+	for _, indefinite := range []bool{false, true} {
+		msg := hostileNullArray(elements, indefinite)
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		_, err := decodeHeaderBody(msg)
+		runtime.ReadMemStats(&after)
+		if !errors.Is(err, ErrInvalidHeader) ||
+			!strings.Contains(err.Error(), "expected 10 or 12 header body fields") {
+			t.Fatalf("indefinite=%t: got %v, want ErrInvalidHeader naming the 10 or 12 field rule", indefinite, err)
+		}
+		if got := after.TotalAlloc - before.TotalAlloc; got > allocLimit {
+			t.Fatalf("indefinite=%t: refusing %d elements allocated %d bytes, want <= %d",
+				indefinite, elements, got, allocLimit)
+		}
+	}
+}
+
+func TestDecodeHeaderBodyRefusesWrongFieldCounts(t *testing.T) {
+	t.Parallel()
+	for _, indefinite := range []bool{false, true} {
+		for _, n := range []int{0, 1, 9, 11, 13, 100} {
+			msg := hostileNullArray(n, indefinite)
+			if !indefinite {
+				msg = append([]byte{0x98, byte(n)}, msg[5:]...)
+			}
+			_, err := decodeHeaderBody(msg)
+			if !errors.Is(err, ErrInvalidHeader) ||
+				!strings.Contains(err.Error(), "expected 10 or 12 header body fields") {
+				t.Fatalf("indefinite=%t n=%d: got %v", indefinite, n, err)
+			}
+		}
+	}
+}
+
+// TestDecodeHeaderBodyAcceptsIndefiniteArray pins that an indefinite-length
+// encoding of a valid body is still decoded.
+func TestDecodeHeaderBodyAcceptsIndefiniteArray(t *testing.T) {
+	t.Parallel()
+	_, _, spec := newHeaderAgent(t)
+	for _, dijkstraHeader := range []bool{false, true} {
+		spec.dijkstra = dijkstraHeader
+		msg := spec.encode(t)
+		indef := append([]byte{0x9f}, msg[1:]...)
+		indef = append(indef, 0xff)
+		hb, err := decodeHeaderBody(indef)
+		if err != nil || hb.Slot != spec.slot {
+			t.Fatalf("dijkstra=%t: slot/err = %v", dijkstraHeader, err)
+		}
 	}
 }

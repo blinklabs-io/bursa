@@ -35,6 +35,14 @@ var ErrInvalidHeader = errors.New(
 // routing or signing. The Dijkstra decoder validates both extension fields;
 // slicing them off would let malformed extensions reach the signing key.
 func decodeHeaderBody(msg []byte) (*babbage.BabbageBlockHeaderBody, error) {
+	// The sign request is unauthenticated until routed, so refuse a wrong
+	// field count before decoding materializes one element per array item.
+	if count, ok := headerFieldCount(msg); ok && count != 10 && count != 12 {
+		return nil, fmt.Errorf(
+			"%w: cbor: expected 10 or 12 header body fields, got %d",
+			ErrInvalidHeader, count,
+		)
+	}
 	var fields []cbor.RawMessage
 	n, err := cbor.Decode(msg, &fields)
 	if err != nil {
@@ -83,6 +91,41 @@ func decodeHeaderBody(msg []byte) (*babbage.BabbageBlockHeaderBody, error) {
 			ErrInvalidHeader, len(fields),
 		)
 	}
+}
+
+// maxHeaderFields is the largest field count a header body may have.
+const maxHeaderFields = 12
+
+// headerFieldCount reads the top-level array size without decoding its
+// elements. ok is false when msg does not start with a readable array, so the
+// caller's full decode reports that error. An indefinite-length array stops
+// counting past maxHeaderFields, so count is then a lower bound.
+func headerFieldCount(msg []byte) (count int, ok bool) {
+	dec, err := cbor.NewStreamDecoder(msg)
+	if err != nil {
+		return 0, false
+	}
+	if len(msg) == 0 || msg[0] != 0x9f {
+		n, _, _, err := dec.DecodeArrayHeader()
+		return n, err == nil
+	}
+	if err := dec.Advance(1); err != nil {
+		return 0, false
+	}
+	for count <= maxHeaderFields {
+		pos := dec.Position()
+		if pos >= len(msg) {
+			return 0, false
+		}
+		if msg[pos] == 0xff {
+			return count, true
+		}
+		if _, _, err := dec.Skip(); err != nil {
+			return 0, false
+		}
+		count++
+	}
+	return count, true
 }
 
 // checkHeaderLocked verifies that msg is a Praos or Dijkstra header body for
