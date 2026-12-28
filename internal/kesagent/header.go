@@ -44,10 +44,31 @@ func decodeHeaderBody(msg []byte) (*babbage.BabbageBlockHeaderBody, error) {
 	}
 	// The sign request is unauthenticated until routed, so refuse a wrong
 	// field count before decoding materializes one element per array item.
-	if count, ok := headerFieldCount(msg); ok && count != 10 && count != 12 {
+	// Scan only the bytes a valid body can occupy: a larger body is refused
+	// by the length bound below, and a truncated item fails the scan.
+	scan := msg[:min(len(msg), maxHeaderBodyLen)]
+	if count, ok := headerFieldCount(scan); ok && count != 10 && count != 12 {
 		return nil, fmt.Errorf(
 			"%w: cbor: expected 10 or 12 header body fields, got %d",
 			ErrInvalidHeader, count,
+		)
+	}
+	// Every decoder below copies or materializes what it reads, and a
+	// declared array length costs far more than the byte that declares it.
+	// Bound the whole body by size and by item count first so no field, at
+	// any depth, can cost more than a small constant.
+	if len(msg) > maxHeaderBodyLen {
+		return nil, fmt.Errorf(
+			"%w: header body of %d bytes exceeds the %d byte limit",
+			ErrInvalidHeader, len(msg), maxHeaderBodyLen,
+		)
+	}
+	// Only the budget refusal is reported here: a truncated or otherwise
+	// malformed body still gets the decoder's own error below.
+	if err := cbor.CheckItemBudget(msg, maxHeaderBodyItems); errors.Is(err, cbor.ErrItemBudget) {
+		return nil, fmt.Errorf(
+			"%w: header body exceeds the %d item limit",
+			ErrInvalidHeader, maxHeaderBodyItems,
 		)
 	}
 	var fields []cbor.RawMessage
@@ -99,6 +120,17 @@ func decodeHeaderBody(msg []byte) (*babbage.BabbageBlockHeaderBody, error) {
 		)
 	}
 }
+
+const (
+	// maxHeaderBodyLen is the largest header body the agent decodes. A real
+	// body is a few hundred bytes; the bound keeps each refused request from
+	// costing a multiple of a frame in copies.
+	maxHeaderBodyLen = 4096
+	// maxHeaderBodyItems is the most CBOR data items a header body may hold,
+	// counting every nested element. A twelve-field body holds 21, or 23 with an
+	// announcement.
+	maxHeaderBodyItems = 64
+)
 
 // maxHeaderFields is the largest field count a header body may have.
 const maxHeaderFields = 12

@@ -111,7 +111,9 @@ Server -> client:
 exactly as it is signed, and nothing else. The agent refuses the request, with
 the guard and key untouched, unless:
 
-- the message decodes as an untagged header body with no trailing bytes;
+- the message decodes as an untagged header body with no trailing bytes, is
+  at most 4096 bytes, and holds at most 64 CBOR data items counting every
+  nested element;
 - the header's slot divided by `slots_per_kes_period` equals `period`;
 - the issuer verification key equals the profile's cold verification key;
 - the header's operational certificate carries the active KES vkey, the
