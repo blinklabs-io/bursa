@@ -129,7 +129,6 @@ func TestSignHeaderAcceptsMatchingHeaderBody(t *testing.T) {
 			if !kes.VerifySignedKES(spec.hotVkey, 5-3, msg, sig) {
 				t.Fatal("signature does not verify")
 			}
-
 		})
 	}
 }
@@ -191,7 +190,6 @@ func TestSignHeaderRefusesUntypedOrMismatchedRequests(t *testing.T) {
 					}
 				})
 			}
-
 		})
 	}
 }
@@ -219,7 +217,6 @@ func TestSignHeaderStillEnforcesPeriodRules(t *testing.T) {
 			) {
 				t.Fatalf("past period: got %v, want ErrPastPeriod", err)
 			}
-
 		})
 	}
 }
@@ -274,7 +271,6 @@ func TestSignHeaderOneHeaderPerSlot(t *testing.T) {
 			if slot, ok := lastSignedSlot(sole(t, a).guard); !ok || slot != 53 {
 				t.Fatalf("last signed slot = %d %v, want 53 true", slot, ok)
 			}
-
 		})
 	}
 }
