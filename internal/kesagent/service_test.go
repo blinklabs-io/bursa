@@ -292,6 +292,7 @@ func TestServiceSignMode(t *testing.T) {
 	// Each request carries a header body whose slot lies in the period it asks
 	// for, so the period rules, not header validation, decide the outcome.
 	spec := headerSpec{
+		dijkstra:  true,
 		slot:      52,
 		issuer:    cold.pub,
 		hotVkey:   vkey,

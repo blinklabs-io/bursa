@@ -20,7 +20,9 @@ import (
 	"fmt"
 
 	"github.com/blinklabs-io/gouroboros/cbor"
+	"github.com/blinklabs-io/gouroboros/kes"
 	"github.com/blinklabs-io/gouroboros/ledger/babbage"
+	"github.com/blinklabs-io/gouroboros/ledger/dijkstra"
 )
 
 // ErrInvalidHeader is returned when a sign request is not a block header body
@@ -29,18 +31,55 @@ var ErrInvalidHeader = errors.New(
 	"kesagent: sign request is not a matching Praos header body",
 )
 
-// checkHeaderLocked verifies that msg is a Babbage/Conway header body (the
-// Praos eras) for the requested KES period whose operational certificate
-// matches the active key, and returns the header's absolute slot. Caller must
-// hold p.mu with p.active set.
-func (p *profile) checkHeaderLocked(period uint64, msg []byte) (uint64, error) {
-	var hb babbage.BabbageBlockHeaderBody
-	n, err := cbor.Decode(msg, &hb)
+// decodeHeaderBody validates the complete unsigned body before either profile
+// routing or signing. The Dijkstra decoder validates both extension fields;
+// slicing them off would let malformed extensions reach the signing key.
+func decodeHeaderBody(msg []byte) (*babbage.BabbageBlockHeaderBody, error) {
+	var fields []cbor.RawMessage
+	n, err := cbor.Decode(msg, &fields)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
 	}
 	if n != len(msg) {
-		return 0, fmt.Errorf("%w: %d trailing bytes", ErrInvalidHeader, len(msg)-n)
+		return nil, fmt.Errorf("%w: %d trailing bytes", ErrInvalidHeader, len(msg)-n)
+	}
+	switch len(fields) {
+	case 10:
+		var hb babbage.BabbageBlockHeaderBody
+		if _, err := cbor.Decode(msg, &hb); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
+		}
+		return &hb, nil
+	case 12:
+		// The ledger decoder requires the signature slot even before signing.
+		// This placeholder is only a decoding envelope; SignHeader signs msg
+		// unchanged, never this envelope or a re-encoded prefix.
+		header, err := cbor.Encode([]any{
+			cbor.RawMessage(msg), make([]byte, kes.CardanoKesSignatureSize),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
+		}
+		var h dijkstra.DijkstraBlockHeader
+		if _, err := cbor.Decode(header, &h); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
+		}
+		return &h.Body, nil
+	default:
+		return nil, fmt.Errorf(
+			"%w: cbor: expected 10 or 12 header body fields, got %d",
+			ErrInvalidHeader, len(fields),
+		)
+	}
+}
+
+// checkHeaderLocked verifies that msg is a Praos or Dijkstra header body for
+// the requested KES period whose operational certificate matches the active
+// key, and returns its absolute slot. Caller must hold p.mu with p.active set.
+func (p *profile) checkHeaderLocked(period uint64, msg []byte) (uint64, error) {
+	hb, err := decodeHeaderBody(msg)
+	if err != nil {
+		return 0, err
 	}
 	if got := hb.Slot / p.cfg.SlotsPerKESPeriod; got != period {
 		return 0, fmt.Errorf(

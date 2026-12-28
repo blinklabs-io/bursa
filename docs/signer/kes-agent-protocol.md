@@ -106,7 +106,8 @@ Server -> client:
 { "type": "sign_response", "period": 512, "signature": "<b64>", "error": "" }
 ```
 
-`message` must be a Praos (Babbage/Conway) block header body, CBOR-encoded
+`message` must be a Praos (Babbage/Conway, ten fields) or Dijkstra
+(twelve fields) block header body, CBOR-encoded
 exactly as it is signed, and nothing else. The agent refuses the request, with
 the guard and key untouched, unless:
 
