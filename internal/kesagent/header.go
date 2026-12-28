@@ -64,6 +64,18 @@ func decodeHeaderBody(msg []byte) (*babbage.BabbageBlockHeaderBody, error) {
 		if _, err := cbor.Decode(header, &h); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
 		}
+		if len(fields[11]) != 1 || fields[11][0] != 0xf6 {
+			var announcement []cbor.RawMessage
+			if _, err := cbor.Decode(fields[11], &announcement); err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
+			}
+			// A scalar uint64 decoder treats null and undefined as zero.
+			// Require the unsigned CBOR wire type before the guard is touched.
+			if len(announcement) != 2 || len(announcement[1]) == 0 ||
+				announcement[1][0]>>5 != 0 {
+				return nil, fmt.Errorf("%w: Dijkstra announcement size must be an unsigned integer", ErrInvalidHeader)
+			}
+		}
 		return &h.Body, nil
 	default:
 		return nil, fmt.Errorf(

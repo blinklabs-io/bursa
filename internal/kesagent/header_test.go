@@ -299,6 +299,15 @@ func TestSignHeaderRejectsMalformedDijkstraExtension(t *testing.T) {
 			f[11], _ = cbor.Encode([]any{make([]byte, 32), uint64(1) << 32})
 			return f
 		}},
+		{"null announced size", func(f []cbor.RawMessage) []cbor.RawMessage {
+			f[11], _ = cbor.Encode([]any{make([]byte, 32), nil})
+			return f
+		}},
+		{"undefined announced size", func(f []cbor.RawMessage) []cbor.RawMessage {
+			f[11], _ = cbor.Encode([]any{make([]byte, 32), cbor.RawMessage{0xf7}})
+			return f
+		}},
+
 		{"negative announced size", func(f []cbor.RawMessage) []cbor.RawMessage {
 			f[11], _ = cbor.Encode([]any{make([]byte, 32), int64(-1)})
 			return f
@@ -317,11 +326,47 @@ func TestSignHeaderRejectsMalformedDijkstraExtension(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			guard := sole(t, a).guard
+			floor, floorSet := guard.Floor()
 			if sig, err := a.SignHeader(5, invalid); !errors.Is(err, ErrInvalidHeader) || len(sig) != 0 {
 				t.Fatalf("malformed extension signed: signature length %d, error %v", len(sig), err)
 			}
+			if after, set := guard.Floor(); after != floor || set != floorSet {
+				t.Fatal("rejected header changed the period floor")
+			}
+			if _, ok := lastSignedSlot(guard); ok {
+				t.Fatal("rejected header advanced the signed-slot guard")
+			}
 			if _, err := a.SignHeader(5, valid); err != nil {
 				t.Fatalf("valid request after rejection: %v", err)
+			}
+		})
+	}
+}
+
+func TestSignHeaderAcceptsDijkstraAnnouncementSizeBounds(t *testing.T) {
+	t.Parallel()
+	for _, size := range []uint64{0, 1<<32 - 1} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			t.Parallel()
+			a, _, spec := newHeaderAgent(t)
+			spec.dijkstra = true
+			var fields []cbor.RawMessage
+			if _, err := cbor.Decode(spec.encode(t), &fields); err != nil {
+				t.Fatal(err)
+			}
+			fields[10] = cbor.RawMessage{0xf5}
+			fields[11], _ = cbor.Encode([]any{make([]byte, 32), size})
+			msg, err := cbor.Encode(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig, err := a.SignHeader(5, msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !kes.VerifySignedKES(spec.hotVkey, 5-spec.kesPeriod, msg, sig) {
+				t.Fatal("signature does not verify over original announcement body")
 			}
 		})
 	}
