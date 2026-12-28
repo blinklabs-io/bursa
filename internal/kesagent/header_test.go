@@ -598,6 +598,9 @@ func TestDecodeHeaderBodyAcceptsAnnouncementShapes(t *testing.T) {
 	if _, err := cbor.Decode(spec.encode(t), &fields); err != nil {
 		t.Fatal(err)
 	}
+	if len(fields) != 12 {
+		t.Fatalf("dijkstra body has %d fields, want 12", len(fields))
+	}
 	real, err := cbor.Encode([]any{make([]byte, 32), uint64(1234)})
 	if err != nil {
 		t.Fatal(err)
