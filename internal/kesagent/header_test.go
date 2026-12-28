@@ -412,6 +412,58 @@ func TestDecodeHeaderBodyRefusesOversizedArrayBeforeMaterializing(t *testing.T) 
 	}
 }
 
+// TestDecodeHeaderBodyRefusesTaggedBodyBeforeMaterializing proves a CBOR tag
+// in front of the array cannot route around the field-count check: the tag is
+// skipped by the element decode, so a tagged body is refused outright.
+func TestDecodeHeaderBodyRefusesTaggedBodyBeforeMaterializing(t *testing.T) {
+	// Not t.Parallel: reads process-wide allocation counters (runtime.MemStats).
+	const (
+		elements   = 786_000
+		allocLimit = 1 << 20
+	)
+	for _, tc := range []struct {
+		name   string
+		prefix []byte
+	}{
+		{"one-byte tag", []byte{0xc6}},
+		{"two-byte tag head", []byte{0xd8, 0x20}},
+		{"four-byte tag head", []byte{0xd9, 0x01, 0x00}},
+		{"nested tags", []byte{0xc6, 0xc6}},
+	} {
+		for _, indefinite := range []bool{false, true} {
+			msg := append(append([]byte{}, tc.prefix...), hostileNullArray(elements, indefinite)...)
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			_, err := decodeHeaderBody(msg)
+			runtime.ReadMemStats(&after)
+			if !errors.Is(err, ErrInvalidHeader) ||
+				!strings.Contains(err.Error(), "must not be tagged") {
+				t.Fatalf("%s indefinite=%t: got %v, want ErrInvalidHeader refusing a tagged body", tc.name, indefinite, err)
+			}
+			if got := after.TotalAlloc - before.TotalAlloc; got > allocLimit {
+				t.Fatalf("%s indefinite=%t: refusing a tagged body allocated %d bytes, want <= %d",
+					tc.name, indefinite, got, allocLimit)
+			}
+		}
+	}
+}
+
+// TestDecodeHeaderBodyRefusesTaggedValidBody pins that a tag in front of an
+// otherwise valid body is not accepted.
+func TestDecodeHeaderBodyRefusesTaggedValidBody(t *testing.T) {
+	t.Parallel()
+	_, _, spec := newHeaderAgent(t)
+	for _, dijkstraHeader := range []bool{false, true} {
+		spec.dijkstra = dijkstraHeader
+		msg := append([]byte{0xc6}, spec.encode(t)...)
+		if _, err := decodeHeaderBody(msg); !errors.Is(err, ErrInvalidHeader) ||
+			!strings.Contains(err.Error(), "must not be tagged") {
+			t.Fatalf("dijkstra=%t: got %v", dijkstraHeader, err)
+		}
+	}
+}
+
 func TestDecodeHeaderBodyRefusesWrongFieldCounts(t *testing.T) {
 	t.Parallel()
 	for _, indefinite := range []bool{false, true} {

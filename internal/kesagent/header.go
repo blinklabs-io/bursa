@@ -35,6 +35,13 @@ var ErrInvalidHeader = errors.New(
 // routing or signing. The Dijkstra decoder validates both extension fields;
 // slicing them off would let malformed extensions reach the signing key.
 func decodeHeaderBody(msg []byte) (*babbage.BabbageBlockHeaderBody, error) {
+	// A header body is never tagged. The element decode below skips tags, so
+	// a tagged body would bypass the count check and be signed as given.
+	if len(msg) > 0 && msg[0]>>5 == 6 {
+		return nil, fmt.Errorf(
+			"%w: cbor: header body must not be tagged", ErrInvalidHeader,
+		)
+	}
 	// The sign request is unauthenticated until routed, so refuse a wrong
 	// field count before decoding materializes one element per array item.
 	if count, ok := headerFieldCount(msg); ok && count != 10 && count != 12 {

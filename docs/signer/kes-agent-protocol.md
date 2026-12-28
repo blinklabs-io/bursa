@@ -111,7 +111,7 @@ Server -> client:
 exactly as it is signed, and nothing else. The agent refuses the request, with
 the guard and key untouched, unless:
 
-- the message decodes as a header body with no trailing bytes;
+- the message decodes as an untagged header body with no trailing bytes;
 - the header's slot divided by `slots_per_kes_period` equals `period`;
 - the issuer verification key equals the profile's cold verification key;
 - the header's operational certificate carries the active KES vkey, the
