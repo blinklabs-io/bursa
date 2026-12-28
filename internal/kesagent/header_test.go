@@ -449,6 +449,174 @@ func TestDecodeHeaderBodyRefusesTaggedBodyBeforeMaterializing(t *testing.T) {
 	}
 }
 
+// hostileShapes returns frame-sized encodings of every variable-size CBOR
+// item kind a header body field could be replaced with.
+func hostileShapes(n int) []struct {
+	name string
+	item []byte
+} {
+	rep := func(unit []byte, count int) []byte { return bytes.Repeat(unit, count) }
+	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	u32 := func(v int) []byte {
+		return []byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}
+	}
+	return []struct {
+		name string
+		item []byte
+	}{
+		{"definite array", hostileNullArray(n, false)},
+		{"indefinite array", hostileNullArray(n, true)},
+		{"tagged definite array", append([]byte{0xc6}, hostileNullArray(n, false)...)},
+		{"tagged indefinite array", append([]byte{0xc6}, hostileNullArray(n, true)...)},
+		{"definite map", cat([]byte{0xba}, u32(n/2), rep([]byte{0xf6}, n))},
+		{"indefinite map", cat([]byte{0xbf}, rep([]byte{0xf6}, n), []byte{0xff})},
+		{"tagged definite map", cat([]byte{0xc6, 0xba}, u32(n/2), rep([]byte{0xf6}, n))},
+		{"nested arrays", cat(rep([]byte{0x81}, n), []byte{0xf6})},
+		{"array of empty arrays", cat([]byte{0x9a}, u32(n), rep([]byte{0x80}, n))},
+		{"nested tags", cat(rep([]byte{0xc6}, n), []byte{0xf6})},
+		{"definite byte string", cat([]byte{0x5a}, u32(n), rep([]byte{0}, n))},
+		{"indefinite byte string", cat([]byte{0x5f}, rep([]byte{0x41, 0}, n/2), []byte{0xff})},
+		{"definite text string", cat([]byte{0x7a}, u32(n), rep([]byte{'a'}, n))},
+		{"indefinite text string", cat([]byte{0x7f}, rep([]byte{0x61, 'a'}, n/2), []byte{0xff})},
+	}
+}
+
+// TestDecodeHeaderBodyRefusesHostileFieldsBeforeMaterializing replaces each
+// field of a valid 10-field Praos and 12-field Dijkstra body with every
+// frame-sized hostile item kind and requires a refusal that allocates a small
+// constant, however the item would otherwise be materialized.
+func TestDecodeHeaderBodyRefusesHostileFieldsBeforeMaterializing(t *testing.T) {
+	// Not t.Parallel: reads process-wide allocation counters (runtime.MemStats).
+	const (
+		itemLen    = 780_000
+		allocLimit = 1 << 20
+	)
+	_, _, spec := newHeaderAgent(t)
+	for _, dijkstraHeader := range []bool{false, true} {
+		spec.dijkstra = dijkstraHeader
+		var fields []cbor.RawMessage
+		if _, err := cbor.Decode(spec.encode(t), &fields); err != nil {
+			t.Fatal(err)
+		}
+		for i := range fields {
+			for _, shape := range hostileShapes(itemLen) {
+				msg := []byte{0x80 | byte(len(fields))}
+				for j, f := range fields {
+					if j == i {
+						f = shape.item
+					}
+					msg = append(msg, f...)
+				}
+				var before, after runtime.MemStats
+				runtime.GC()
+				runtime.ReadMemStats(&before)
+				_, err := decodeHeaderBody(msg)
+				runtime.ReadMemStats(&after)
+				got := after.TotalAlloc - before.TotalAlloc
+				if !errors.Is(err, ErrInvalidHeader) {
+					t.Fatalf("fields=%d field=%d %s: got %v, want ErrInvalidHeader",
+						len(fields), i, shape.name, err)
+				}
+				if got > allocLimit {
+					t.Errorf("fields=%d field=%d %s: refusal allocated %d bytes, want <= %d",
+						len(fields), i, shape.name, got, allocLimit)
+				}
+			}
+		}
+	}
+}
+
+// TestDecodeHeaderBodyBoundsBodyLength pins the length bound: a body of
+// exactly maxHeaderBodyLen bytes reaches the field decoders and one byte more
+// is refused before any decoding.
+func TestDecodeHeaderBodyBoundsBodyLength(t *testing.T) {
+	t.Parallel()
+	pad := func(total int) []byte {
+		// array(10) holding one byte string that pads the body to total bytes.
+		n := total - 4 - 9
+		msg := []byte{0x8a, 0x59, byte(n >> 8), byte(n)}
+		msg = append(msg, make([]byte, n)...)
+		return append(msg, bytes.Repeat([]byte{0xf6}, 9)...)
+	}
+	if _, err := decodeHeaderBody(pad(maxHeaderBodyLen)); err == nil ||
+		strings.Contains(err.Error(), "byte limit") {
+		t.Fatalf("body of %d bytes: got %v, want a field decode error", maxHeaderBodyLen, err)
+	}
+	if _, err := decodeHeaderBody(pad(maxHeaderBodyLen + 1)); !errors.Is(err, ErrInvalidHeader) ||
+		!strings.Contains(err.Error(), "byte limit") {
+		t.Fatalf("body of %d bytes: got %v, want the length refusal", maxHeaderBodyLen+1, err)
+	}
+}
+
+// TestDecodeHeaderBodyBoundsItemCount pins the item bound independently of the
+// length bound: a body well under maxHeaderBodyLen whose announcement holds
+// maxHeaderBodyItems nulls is refused before the ledger decoder materializes
+// them, and a body at exactly the bound is not.
+func TestDecodeHeaderBodyBoundsItemCount(t *testing.T) {
+	t.Parallel()
+	_, _, spec := newHeaderAgent(t)
+	spec.dijkstra = true
+	var fields []cbor.RawMessage
+	if _, err := cbor.Decode(spec.encode(t), &fields); err != nil {
+		t.Fatal(err)
+	}
+	build := func(nulls int) []byte {
+		msg := []byte{0x8c}
+		for i, f := range fields {
+			if i == 11 {
+				f = hostileNullArray(nulls, false)
+			}
+			msg = append(msg, f...)
+		}
+		return msg
+	}
+	var fixed int
+	// fixed is the items the body holds outside the announcement's elements.
+	for n := 0; ; n++ {
+		if cbor.CheckItemBudget(build(0), n) == nil {
+			fixed = n
+			break
+		}
+	}
+	if _, err := decodeHeaderBody(build(maxHeaderBodyItems - fixed)); err == nil ||
+		strings.Contains(err.Error(), "item limit") {
+		t.Fatalf("body at the item bound: got %v, want a field decode error", err)
+	}
+	if _, err := decodeHeaderBody(build(maxHeaderBodyItems - fixed + 1)); !errors.Is(err, ErrInvalidHeader) ||
+		!strings.Contains(err.Error(), "item limit") {
+		t.Fatalf("body past the item bound: got %v, want the item refusal", err)
+	}
+}
+
+// TestDecodeHeaderBodyAcceptsAnnouncementShapes pins that the bounds leave a
+// null announcement and a real two-element announcement accepted.
+func TestDecodeHeaderBodyAcceptsAnnouncementShapes(t *testing.T) {
+	t.Parallel()
+	_, _, spec := newHeaderAgent(t)
+	spec.dijkstra = true
+	var fields []cbor.RawMessage
+	if _, err := cbor.Decode(spec.encode(t), &fields); err != nil {
+		t.Fatal(err)
+	}
+	real, err := cbor.Encode([]any{make([]byte, 32), uint64(1234)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, announcement := range map[string]cbor.RawMessage{
+		"null": {0xf6}, "announced": real,
+	} {
+		fields[11] = announcement
+		msg, err := cbor.Encode(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hb, err := decodeHeaderBody(msg)
+		if err != nil || hb.Slot != spec.slot {
+			t.Fatalf("%s: slot/err = %v", name, err)
+		}
+	}
+}
+
 // TestDecodeHeaderBodyRefusesTaggedValidBody pins that a tag in front of an
 // otherwise valid body is not accepted.
 func TestDecodeHeaderBodyRefusesTaggedValidBody(t *testing.T) {
