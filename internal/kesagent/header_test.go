@@ -677,9 +677,12 @@ func TestDecodeHeaderBodyRefusesWrongFieldCounts(t *testing.T) {
 	}
 }
 
-// TestDecodeHeaderBodyAcceptsIndefiniteArray pins that an indefinite-length
-// encoding of a valid body is still decoded.
-func TestDecodeHeaderBodyAcceptsIndefiniteArray(t *testing.T) {
+// TestDecodeHeaderBodyFollowsLedgerOnIndefiniteArray pins that the agent
+// treats an indefinite-length encoding of an otherwise valid body as the
+// ledger decoder for its era does, so it never signs a body a node would
+// reject. The Babbage decoder requires a definite-length body; the Dijkstra
+// decoder still accepts either encoding.
+func TestDecodeHeaderBodyFollowsLedgerOnIndefiniteArray(t *testing.T) {
 	t.Parallel()
 	_, _, spec := newHeaderAgent(t)
 	for _, dijkstraHeader := range []bool{false, true} {
@@ -688,8 +691,14 @@ func TestDecodeHeaderBodyAcceptsIndefiniteArray(t *testing.T) {
 		indef := append([]byte{0x9f}, msg[1:]...)
 		indef = append(indef, 0xff)
 		hb, err := decodeHeaderBody(indef)
-		if err != nil || hb.Slot != spec.slot {
-			t.Fatalf("dijkstra=%t: slot/err = %v", dijkstraHeader, err)
+		if dijkstraHeader {
+			if err != nil || hb.Slot != spec.slot {
+				t.Fatalf("dijkstra: slot/err = %v", err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrInvalidHeader) {
+			t.Fatalf("babbage: got %v, want ErrInvalidHeader", err)
 		}
 	}
 }
