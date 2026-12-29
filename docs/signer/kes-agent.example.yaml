@@ -151,7 +151,9 @@ kes_agent:
   # Optional remote sign service for Dingo. This is available only in sign
   # mode. With several profiles, each session selects one profile when it is
   # admitted and signs only for that profile. TLS 1.3 is used by default.
-  # Every remote signing client must have a verified certificate pinned below.
+  # Every remote signing client must have a verified certificate listed below.
+  # The certificate, key and client CA files are reloaded at the next handshake
+  # after they change; publish each by renaming a complete file over it.
   # attested_listen_address: ":9443"
   # attested_tls_cert_file: "/run/secrets/kes-agent/tls.crt"
   # attested_tls_key_file: "/run/secrets/kes-agent/tls.key"
@@ -176,6 +178,12 @@ kes_agent:
   # not grant signing permission.
   # control_client_spki_sha256:
   #   - "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  # Alternatively, admit clients by the CommonName of a certificate the client
+  # CA verified, so a renewed client key needs no config change. The subject
+  # must be one CommonName and no other attribute. Same requirements as the SPKI
+  # lists; with profiles, set them in each profile.
+  # sign_client_common_names: ["producer-a"]   # env: KESAGENT_SIGN_CLIENT_COMMON_NAMES
+  # control_client_common_names: ["kes-rotator"]   # env: KESAGENT_CONTROL_CLIENT_COMMON_NAMES
 
   # The provider adapter runs inside the measured workload and produces fresh,
   # binding-specific evidence over a local Unix socket.

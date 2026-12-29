@@ -15,6 +15,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -391,5 +392,113 @@ func TestKESAgentProfilesHybridTLSNeedsAttestedListener(t *testing.T) {
 	kc.AttestedListenAddress = "127.0.0.1:3002"
 	if _, err := kesAgentProfiles(kc); err != nil {
 		t.Fatalf("with a listen address: %v", err)
+	}
+}
+
+func TestKESAgentProfilesCarryCommonNameLists(t *testing.T) {
+	t.Parallel()
+	kc := controlConfig()
+	kc.ControlClientSPKISHA256 = nil
+	kc.SignClientCommonNames = []string{"producer-a", " producer-b "}
+	kc.ControlClientCommonNames = []string{"ops"}
+	got, err := kesAgentProfiles(kc)
+	if err != nil {
+		t.Fatalf("kesAgentProfiles: %v", err)
+	}
+	if len(got) != 1 ||
+		!slices.Equal(got[0].SignClientCommonNames, []string{"producer-a", "producer-b"}) ||
+		!slices.Equal(got[0].ControlClientCommonNames, []string{"ops"}) {
+		t.Fatalf("CommonName lists not carried to the profile: %+v", got)
+	}
+
+	kc.ColdVKeyHex, kc.SystemStart, kc.SlotsPerKESPeriod, kc.GuardFile = "", "", 0, ""
+	kc.SignClientCommonNames, kc.ControlClientCommonNames = nil, nil
+	kc.Profiles = []config.KESAgentProfileConfig{{
+		Name:                     "pool",
+		ColdVKeyHex:              testColdVKeyHex,
+		SystemStart:              "2022-10-25T00:00:00Z",
+		SlotsPerKESPeriod:        129600,
+		GuardFile:                "/var/lib/bursa/guard.json",
+		SignClientCommonNames:    []string{"producer-a"},
+		ControlClientCommonNames: []string{"ops"},
+	}}
+	got, err = kesAgentProfiles(kc)
+	if err != nil {
+		t.Fatalf("profiles: %v", err)
+	}
+	if !slices.Equal(got[0].SignClientCommonNames, []string{"producer-a"}) ||
+		!slices.Equal(got[0].ControlClientCommonNames, []string{"ops"}) {
+		t.Fatalf("profile CommonName lists not carried: %+v", got)
+	}
+}
+
+func TestKESAgentProfilesRefusesBadCommonNameLists(t *testing.T) {
+	t.Parallel()
+	base := controlConfig()
+	base.ControlClientSPKISHA256 = nil
+	for name, tc := range map[string]struct {
+		mutate func(*config.KESAgentConfig)
+		want   string
+	}{
+		"empty sign entry": {
+			func(kc *config.KESAgentConfig) { kc.SignClientCommonNames = []string{"a", ""} },
+			"kes_agent.sign_client_common_names[1] must not be empty",
+		},
+		"blank control entry": {
+			func(kc *config.KESAgentConfig) { kc.ControlClientCommonNames = []string{"  "} },
+			"kes_agent.control_client_common_names[0] must not be empty",
+		},
+		"sign list without client CA": {
+			func(kc *config.KESAgentConfig) {
+				kc.SignClientCommonNames = []string{"producer-a"}
+				kc.AttestedClientCAFile = ""
+			},
+			"sign_client_common_names requires attested_listen_address with attested_client_ca_file",
+		},
+		"control list with plaintext": {
+			func(kc *config.KESAgentConfig) {
+				kc.ControlClientCommonNames = []string{"ops"}
+				kc.AttestedPlaintext = true
+				kc.AttestedClientCAFile = ""
+			},
+			"control_client_common_names requires attested_listen_address",
+		},
+		"profile list without client CA": {
+			func(kc *config.KESAgentConfig) {
+				kc.AttestedClientCAFile = ""
+				kc.ColdVKeyHex, kc.SystemStart, kc.SlotsPerKESPeriod, kc.GuardFile = "", "", 0, ""
+				kc.Profiles = []config.KESAgentProfileConfig{{
+					Name:                  "pool",
+					ColdVKeyHex:           testColdVKeyHex,
+					SystemStart:           "2022-10-25T00:00:00Z",
+					SlotsPerKESPeriod:     129600,
+					SignClientCommonNames: []string{"producer-a"},
+				}}
+			},
+			"kes_agent.profiles[0].sign_client_common_names requires",
+		},
+		"top-level list with profiles": {
+			func(kc *config.KESAgentConfig) {
+				kc.SignClientCommonNames = []string{"producer-a"}
+				kc.ColdVKeyHex, kc.SystemStart, kc.SlotsPerKESPeriod, kc.GuardFile = "", "", 0, ""
+				kc.Profiles = []config.KESAgentProfileConfig{{
+					Name:              "pool",
+					ColdVKeyHex:       testColdVKeyHex,
+					SystemStart:       "2022-10-25T00:00:00Z",
+					SlotsPerKESPeriod: 129600,
+				}}
+			},
+			"sign_client_common_names, control_client_spki_sha256 and sign_client_spki_sha256; set them in each profile",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			kc := base
+			tc.mutate(&kc)
+			_, err := kesAgentProfiles(kc)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

@@ -132,6 +132,12 @@ type KESAgentConfig struct {
 	// SignClientSPKISHA256 is sign_client_spki_sha256 for the single profile
 	// built from the fields above; with profiles, set it in each.
 	SignClientSPKISHA256 []string `yaml:"sign_client_spki_sha256" envconfig:"KESAGENT_SIGN_CLIENT_SPKI_SHA256"`
+	// ControlClientCommonNames is control_client_common_names for the single
+	// profile built from the fields above; with profiles, set it in each.
+	ControlClientCommonNames []string `yaml:"control_client_common_names" envconfig:"KESAGENT_CONTROL_CLIENT_COMMON_NAMES"`
+	// SignClientCommonNames is sign_client_common_names for the single
+	// profile built from the fields above; with profiles, set it in each.
+	SignClientCommonNames []string `yaml:"sign_client_common_names" envconfig:"KESAGENT_SIGN_CLIENT_COMMON_NAMES"`
 }
 
 // KESAgentStoreConfig selects where the KES agent keeps its slot guard.
@@ -190,6 +196,15 @@ type KESAgentProfileConfig struct {
 	// for this profile. It needs the attested listener with
 	// attested_client_ca_file and is refused with attested_plaintext.
 	SignClientSPKISHA256 []string `yaml:"sign_client_spki_sha256"`
+	// ControlClientCommonNames and SignClientCommonNames admit a client to the
+	// role by the CommonName of a client certificate that
+	// attested_client_ca_file verified, so a client can renew its key without
+	// a config change. The certificate subject must be exactly one
+	// CommonName with no other attribute. Like the SPKI
+	// lists, they need attested_client_ca_file and are refused with
+	// attested_plaintext.
+	ControlClientCommonNames []string `yaml:"control_client_common_names"`
+	SignClientCommonNames    []string `yaml:"sign_client_common_names"`
 }
 
 // SignerConfig holds configuration for the bursa signer daemon.
@@ -211,6 +226,11 @@ type SignerConfig struct {
 	// is set, a client cert is optional (tls.VerifyClientCertIfGiven) and other
 	// auth modes remain available on connections without one.
 	RequireClientCert bool `yaml:"require_client_cert"         envconfig:"SIGNER_REQUIRE_CLIENT_CERT"`
+	// RequireCNOnlySubject refuses a client certificate whose caller would be
+	// its Subject CommonName (no URI or DNS SAN) unless the subject is exactly
+	// one CommonName with no other attribute. It needs client_ca_cert.
+	// Defaults to false.
+	RequireCNOnlySubject bool `yaml:"require_cn_only_subject"     envconfig:"SIGNER_REQUIRE_CN_ONLY_SUBJECT"`
 	// RequireHybridTLS makes the TLS listener offer only the X25519MLKEM768
 	// key exchange, so a client without it is refused instead of negotiating a
 	// classical exchange. It needs tls_cert_file and tls_key_file.
