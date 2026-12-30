@@ -677,9 +677,9 @@ func TestDecodeHeaderBodyRefusesWrongFieldCounts(t *testing.T) {
 	}
 }
 
-// TestDecodeHeaderBodyAcceptsIndefiniteArray pins that an indefinite-length
-// encoding of a valid body is still decoded.
-func TestDecodeHeaderBodyAcceptsIndefiniteArray(t *testing.T) {
+// TestDecodeHeaderBodyRejectsIndefiniteArray pins that a Praos header body
+// uses a definite-length CBOR array even when its fields otherwise decode.
+func TestDecodeHeaderBodyRejectsIndefiniteArray(t *testing.T) {
 	t.Parallel()
 	_, _, spec := newHeaderAgent(t)
 	for _, dijkstraHeader := range []bool{false, true} {
@@ -687,9 +687,10 @@ func TestDecodeHeaderBodyAcceptsIndefiniteArray(t *testing.T) {
 		msg := spec.encode(t)
 		indef := append([]byte{0x9f}, msg[1:]...)
 		indef = append(indef, 0xff)
-		hb, err := decodeHeaderBody(indef)
-		if err != nil || hb.Slot != spec.slot {
-			t.Fatalf("dijkstra=%t: slot/err = %v", dijkstraHeader, err)
+		_, err := decodeHeaderBody(indef)
+		if !errors.Is(err, ErrInvalidHeader) ||
+			!strings.Contains(err.Error(), "must be a definite-length CBOR array") {
+			t.Fatalf("dijkstra=%t: got %v", dijkstraHeader, err)
 		}
 	}
 }
