@@ -71,6 +71,14 @@ func decodeHeaderBody(msg []byte) (*babbage.BabbageBlockHeaderBody, error) {
 			ErrInvalidHeader, maxHeaderBodyItems,
 		)
 	}
+	// Consensus headers use definite-length arrays. The era decoders may
+	// differ on this check, but signing must reject either noncanonical form.
+	if len(msg) > 0 && msg[0] == 0x9f {
+		return nil, fmt.Errorf(
+			"%w: cbor: header body must be a definite-length CBOR array",
+			ErrInvalidHeader,
+		)
+	}
 	var fields []cbor.RawMessage
 	n, err := cbor.Decode(msg, &fields)
 	if err != nil {
