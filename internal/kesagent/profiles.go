@@ -30,8 +30,6 @@ import (
 
 	"github.com/blinklabs-io/bursa/internal/signer/backend"
 	"github.com/blinklabs-io/bursa/kesagent/wire"
-	"github.com/blinklabs-io/gouroboros/cbor"
-	"github.com/blinklabs-io/gouroboros/ledger/babbage"
 )
 
 // DefaultProfileName names the one profile built from a single-pool Config.
@@ -70,9 +68,10 @@ type Agent struct {
 	profiles []*profile
 	byName   map[string]*profile
 
-	// stagedKeyIdentity signs staged-key attestations. Unset, gen-staged-key
-	// replies carry none. It is set before the control listeners are served.
-	stagedKeyIdentity atomic.Pointer[crypto.Signer]
+	// stagedKeyIdentity returns the key that signs staged-key attestations.
+	// Unset, gen-staged-key replies carry none. It is set before the control
+	// listeners are served.
+	stagedKeyIdentity atomic.Pointer[func() crypto.Signer]
 
 	now func() time.Time // injectable clock (tests); profiles read it
 }
@@ -84,7 +83,20 @@ func (a *Agent) SetStagedKeyIdentity(identity crypto.Signer) {
 		a.stagedKeyIdentity.Store(nil)
 		return
 	}
-	a.stagedKeyIdentity.Store(&identity)
+	a.SetStagedKeyIdentitySource(func() crypto.Signer { return identity })
+}
+
+// SetStagedKeyIdentitySource sets a function returning the key that signs
+// each staged-key attestation, for a key that can change while the agent runs,
+// such as a reloaded TLS key. It is called once per attestation, so one key
+// both names and signs it. A nil function, or one returning nil, disables
+// attestations.
+func (a *Agent) SetStagedKeyIdentitySource(source func() crypto.Signer) {
+	if source == nil {
+		a.stagedKeyIdentity.Store(nil)
+		return
+	}
+	a.stagedKeyIdentity.Store(&source)
 }
 
 // attestStagedKey signs vkey for p, or returns nil when no identity is set.
@@ -92,12 +104,16 @@ func (a *Agent) attestStagedKey(
 	p *profile,
 	vkey []byte,
 ) (*wire.StagedKeyAttestation, error) {
-	identity := a.stagedKeyIdentity.Load()
+	source := a.stagedKeyIdentity.Load()
+	if source == nil {
+		return nil, nil
+	}
+	identity := (*source)()
 	if identity == nil {
 		return nil, nil
 	}
 	coldHash := backend.HashPublicKey(p.cfg.ColdVKey)
-	return wire.SignStagedKey(*identity, p.cfg.Name, vkey, coldHash[:])
+	return wire.SignStagedKey(identity, p.cfg.Name, vkey, coldHash[:])
 }
 
 // New constructs an Agent, validating configuration and opening every
@@ -341,9 +357,9 @@ func (p *profile) hasActiveVKey(vkey []byte) bool {
 // the KES key tells those profiles apart. The full header checks run later
 // under the routed profile's lock.
 func (a *Agent) routeHeader(headerBody []byte) (*profile, error) {
-	var hb babbage.BabbageBlockHeaderBody
-	if _, err := cbor.Decode(headerBody, &hb); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
+	hb, err := decodeHeaderBody(headerBody)
+	if err != nil {
+		return nil, err
 	}
 	var match *profile
 	for _, p := range a.profiles {
@@ -433,8 +449,9 @@ func (a *Agent) signHeaderForClient(
 	return p.signHeaderFrom(client, period, headerBody)
 }
 
-// SignHeader signs a Praos block header body with the key of the profile the
-// header names. See profile.SignHeader for the checks.
+// SignHeader signs a Praos (ten-field) or Dijkstra (twelve-field) block header
+// body with the key of the profile the header names. See profile.SignHeader for
+// the checks.
 func (a *Agent) SignHeader(period uint64, headerBody []byte) ([]byte, error) {
 	return a.signHeaderFor(nil, period, headerBody)
 }

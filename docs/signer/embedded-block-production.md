@@ -14,9 +14,9 @@ automatically become Dingo forging-key backends.
 | KES signing key | `--shelley-kes-key` or `--shelley-kes-agent-socket` | `bursa kes-agent` in `serve-key` or `sign` mode | Dingo in `serve-key`; the agent in `sign` |
 | Operational certificate | `--shelley-operational-certificate` | The KES agent validates the same certificate before accepting a staged key | Public certificate in both processes |
 
-`sign` is the remote-equivalent KES custody mode: Dingo sends a Praos header
-body over a filesystem-protected Unix socket and receives a KES
-signature. The KES private key never enters Dingo. `serve-key` exercises the
+`sign` is the remote-equivalent KES custody mode: Dingo sends a Praos
+(ten-field) or Dijkstra (twelve-field) header body over a
+filesystem-protected Unix socket and receives a KES signature. The KES private key never enters Dingo. `serve-key` exercises the
 same protocol and automatic evolution updates, but sends the current private
 KES key to Dingo and therefore does not preserve that isolation.
 

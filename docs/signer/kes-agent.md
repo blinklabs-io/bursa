@@ -109,8 +109,10 @@ default `0600` regardless of how `service_socket_mode` is configured.
 Sign mode can additionally listen on `attested_listen_address` for a remote
 Dingo producer. This listener speaks `bursa-attested-kes/1`. It never
 offers serve-key mode. A client may open a sign session only for profiles whose
-`sign_client_spki_sha256` list pins its verified certificate. A separately
-pinned `control_client_spki_sha256` client can open a control session (see
+`sign_client_spki_sha256` list pins its verified certificate or whose
+`sign_client_common_names` list names it. A client listed separately in
+`control_client_spki_sha256` or `control_client_common_names` can open a
+control session (see
 [Remote control role](#remote-control-role)); control authority does not imply
 signing authority. Dropping keys stays on the local control socket.
 
@@ -149,9 +151,57 @@ to offer only X25519MLKEM768 and refuse such a client; the agent refuses to
 start with it and `attested_plaintext` or without `attested_listen_address`,
 and a TLS-terminating proxy in front of the listener breaks it. All modes speak the same protocol: hello,
 the attestation exchange, then sign frames. Only mutual TLS establishes the
-verified client identity required by a `sign_client_spki_sha256` grant; the
-other modes cannot admit a signing or control session. The agent logs which
-mode it is serving at startup.
+verified client identity a client list requires; the other modes cannot admit
+a signing or control session. The agent logs which mode it is serving at
+startup.
+
+### Rotating the TLS files
+
+At each TLS handshake the agent checks whether `attested_tls_cert_file`,
+`attested_tls_key_file` or `attested_client_ca_file` has changed (file
+identity, size, mode or modification time) and loads the new file before the
+handshake continues. New connections use it; established sessions are not
+interrupted. Publish a file by renaming a complete new file over the old one,
+or by swapping a Kubernetes Secret volume's `..data` link, so a reader never
+sees a partial write.
+
+A file that fails to load is logged once ("TLS certificate reload failed" or
+"client CA reload failed") and the agent keeps serving the last certificate and
+key that loaded together, and verifying with the last good CA bundle. A
+certificate published before its key is such a failure until the key follows.
+The CA bundle is parsed strictly: every PEM block must be a certificate that
+parses, and a bundle cut off mid-block is refused whole rather than used in
+part. To rotate the client CA, publish a bundle holding both the old and new
+CA, reissue the client certificates, then publish the new CA alone; a client of
+the removed CA is refused at its next connection.
+
+The key file keeps the checks it has at startup: the last path component is
+opened without following a symlink, and the file must be regular with no group
+or other access (mode `0400` or `0600`). File ownership is not checked, but the
+agent must be able to open the file. In a Kubernetes Secret volume:
+
+- The top-level names are symlinks, so name the key through the volume's
+  `..data/` directory (for example `/run/secrets/kes-agent/..data/tls.key`).
+- The files belong to root. A pod `fsGroup` gives them to that group and adds
+  group read, which the check refuses.
+- A direct `..data/tls.key` mount therefore works only for an agent running as
+  uid 0, with `defaultMode: 0400` (or `0600`) and no `fsGroup`.
+- An agent running as a non-root uid (for example 65532) cannot open a
+  root-owned `0400` file. Run a companion container that writes a complete
+  owner-only copy, owned by the agent's uid, to a shared volume and renames it
+  over the previous copy whenever the Secret changes; the agent picks up each
+  rename at the next handshake.
+
+A key copied out of the Secret once at pod start is never rotated; the agent
+serves the copy until it restarts.
+
+A new TLS key changes `server_spki_sha256`; the agent logs the new value with
+the startup message. A client that pins it under the `none` provider, and a
+signer `kes_agents` grant for an agent attesting with its TLS key, refuse the
+new key until they are updated. Add the new pin before rotating, renew the
+certificate on the same private key (cert-manager
+`privateKey.rotationPolicy: Never`), or attest with
+`staged_key_attestation_key_file`, which a TLS rotation does not change.
 
 ### none provider
 
@@ -195,6 +245,35 @@ With a single pool, set `sign_client_spki_sha256` (or
 `KESAGENT_SIGN_CLIENT_SPKI_SHA256`, comma-separated) at the `kes_agent` level.
 An empty list authorizes no remote sign client.
 
+### Clients named by CommonName
+
+A pin changes whenever a client renews its key. To admit a client across
+renewals, list the CommonName of its certificate in `sign_client_common_names`
+or `control_client_common_names` instead (env
+`KESAGENT_SIGN_CLIENT_COMMON_NAMES` and `KESAGENT_CONTROL_CLIENT_COMMON_NAMES`,
+comma-separated, at the `kes_agent` level for a single pool):
+
+```yaml
+kes_agent:
+  attested_client_ca_file: /etc/bursa/client-ca.pem
+  profiles:
+    - name: pool-a
+      sign_client_common_names: ["producer-a"]
+      control_client_common_names: ["kes-rotator"]
+```
+
+A certificate is admitted when `attested_client_ca_file` verified it and its
+subject is exactly one CommonName, listed for the role, and no other attribute.
+A subject that also carries `O`, `OU`, `C`, `DC`, `serialNumber` or any other
+attribute is refused even when its CommonName matches, so a certificate issued
+for a longer subject cannot pass as the bare name. Subject alternative names
+are not consulted. Matching is exact and case-sensitive; spaces
+around an entry are trimmed and an empty entry is refused at startup. The CA
+decides who may hold a name, so use a CA that issues only these clients'
+certificates, such as a dedicated cert-manager issuer. A role may list both
+SPKI pins and CommonNames; either admits a client. The CommonName lists have
+the same transport requirement as the SPKI lists.
+
 ## Remote control role
 
 A rotation controller outside the agent's pod can stage a key and install an
@@ -219,13 +298,15 @@ With a single pool, set `control_client_spki_sha256` (or
 `KESAGENT_CONTROL_CLIENT_SPKI_SHA256`, comma-separated) at the `kes_agent`
 level.
 
-The remote role lists require the TLS listener with client certificate
-verification. A signing or control list is refused at startup when
+The remote role lists, by SPKI or CommonName, require the TLS listener with
+client certificate verification. A signing or control list is refused at
+startup when
 `attested_listen_address` or `attested_client_ca_file` is unset or
 `attested_plaintext` is set, and malformed entries are refused too. A client
 is admitted to the control role only when its verified client certificate is
-pinned in the role-specific list of the profile it is attested for; there is no
-setting that admits a remote client without a pinned certificate.
+in the role-specific list of the profile it is attested for, by SPKI or
+CommonName; there is no setting that admits a remote client without a verified
+certificate.
 
 The client chooses the session with the `role` field of its attestation
 request: `"control"` opens a control session, and `"sign"` or no role opens a
@@ -299,6 +380,9 @@ a signature by the listener's TLS key over `bursa-kes-agent-staged-key-v1`, the
 profile name, the staged KES verification key and the hash of the profile's
 cold key, with the key's SPKI. The TLS key is the identity because its SPKI
 SHA-256 (`server_spki_sha256`, logged at startup) is already what clients pin.
+Each attestation uses the key the listener serves at that moment, so after a
+[TLS rotation](#rotating-the-tls-files) it carries the new key without a
+restart.
 It is ed25519, ECDSA or RSA, whatever the certificate carries, unless a
 post-quantum identity key is configured below. Without a TLS
 listener (serve-key mode, or `attested_plaintext`) and without that key, the

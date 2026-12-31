@@ -18,6 +18,7 @@ package main
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"testing"
 
@@ -32,12 +33,12 @@ func TestAttestedListenerRejectsPermissiveKey(t *testing.T) {
 			if err := os.Chmod(keyFile, mode); err != nil {
 				t.Fatal(err)
 			}
-			listener, _, _, err := attestedListener(config.KESAgentConfig{
+			listener, _, err := attestedListener(config.KESAgentConfig{
 				AttestedListenAddress: "127.0.0.1:0",
 				AttestedTLSCertFile:   certFile,
 				AttestedTLSKeyFile:    keyFile,
 				AttestedClientCAFile:  certFile,
-			})
+			}, slog.Default())
 			if listener != nil {
 				_ = listener.Close()
 			}

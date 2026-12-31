@@ -29,7 +29,13 @@ machine callers, tried in precedence order **mTLS > request-signing > JWT**:
 - **mTLS client certificate** (`client_ca_cert`, `require_client_cert`) binds the
   caller identity to a certificate verified during the TLS handshake - a
   transport-level identity that a captured bearer token cannot override. With
-  `require_client_cert` every connection must present a verified cert.
+  `require_client_cert` every connection must present a verified cert. The
+  caller is taken from the chain the TLS stack verified, never from an
+  unverified peer certificate. `require_cn_only_subject` refuses a CommonName
+  caller whose subject carries any attribute (`O`, `OU`, `C`, `DC`,
+  `serialNumber` or other) besides its one CommonName. The server certificate,
+  key and client CA bundle are reloaded at the next handshake after they change,
+  so removing a CA from the bundle refuses its clients without a restart.
 - **Authorized-keys request signing** (`authorized_keys`) has each caller sign
   `METHOD|PATH|sha256(body)|timestamp|nonce` with an Ed25519 or ML-DSA-65
   (post-quantum) key chosen per caller. The signature covers the body, and a

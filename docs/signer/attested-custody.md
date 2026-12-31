@@ -1238,8 +1238,8 @@ in Nitro `user_data`. The GCP adapter places its hex encoding in Confidential
 Space `eat_nonce`. Dingo applies the same pinned PCR, image digest, debug-state,
 issuer, audience, expiry, and secure-boot rules used by the attested signer.
 
-- Sign mode accepts only a Praos header body whose slot lies in the requested
-  period and whose issuer key, KES key, issue counter, certificate period and
+- Sign mode accepts only a Praos (ten-field) or Dijkstra (twelve-field) header
+  body whose slot lies in the requested period and whose issuer key, KES key, issue counter, certificate period and
   cold-key signature match the installed operational certificate.
 - Stage, certify and install keys through the control socket as described in
   [`kes-agent.md`](kes-agent.md); the opcert is issued with the cold key

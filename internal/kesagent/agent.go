@@ -137,6 +137,12 @@ type ProfileConfig struct {
 	// DER SubjectPublicKeyInfo) that may open a signing session for this
 	// profile on the attested listener. Empty means none may.
 	SignClientSPKI [][sha256.Size]byte
+	// ControlClientCommonNames and SignClientCommonNames admit a client to
+	// the role by the CommonName of its verified certificate instead of its
+	// public key, so the client can renew its key under the same CA and name.
+	// The certificate's subject must pass tlsreload.CommonNameOnlySubject.
+	ControlClientCommonNames []string
+	SignClientCommonNames    []string
 }
 
 // keyState is the in-memory state of a KES key. The raw secret key bytes live
@@ -684,9 +690,10 @@ func (p *profile) Sign(period uint64, msg []byte) ([]byte, error) {
 	return p.sign(period, msg, false, localClient)
 }
 
-// SignHeader is Sign for a request that must be a Praos block header body: the
-// message has to decode as one, name a slot inside the requested period, and
-// carry the operational certificate fields and issuer key the agent installed.
+// SignHeader is Sign for a request that must be a Praos (ten-field) or
+// Dijkstra (twelve-field) block header body: the message has to decode as one,
+// name a slot inside the requested period, and carry the operational
+// certificate fields and issuer key the agent installed.
 // Sign mode serves only this entry point, so the key cannot be used as an
 // oracle for arbitrary messages.
 func (p *profile) SignHeader(period uint64, headerBody []byte) ([]byte, error) {

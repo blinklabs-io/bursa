@@ -17,8 +17,6 @@ package main
 import (
 	"bytes"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/hex"
 	"os"
@@ -29,6 +27,7 @@ import (
 
 	"github.com/blinklabs-io/bursa/internal/config"
 	"github.com/blinklabs-io/bursa/internal/kesagent"
+	"github.com/blinklabs-io/bursa/internal/tlsreload"
 	"github.com/blinklabs-io/bursa/kesagent/wire"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
@@ -122,20 +121,31 @@ func TestStagedKeyAttestationIdentityPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tlsKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	certFile, keyFile := writeConfidentialSpaceTLSFixture(t)
+	attestedTLS, err := tlsreload.New(tlsreload.Config{
+		CertFile: certFile,
+		KeyFile:  keyFile,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	tlsKey := attestedTLS.Keypair().Signer
 	cases := map[string]struct {
-		configured, tls, want crypto.Signer
+		configured crypto.Signer
+		tls        *tlsreload.Reloader
+		want       crypto.Signer
 	}{
-		"ML-DSA-65 key and TLS listener": {mldsaKey, tlsKey, mldsaKey},
+		"ML-DSA-65 key and TLS listener": {mldsaKey, attestedTLS, mldsaKey},
 		"ML-DSA-65 key only":             {mldsaKey, nil, mldsaKey},
-		"TLS listener only":              {nil, tlsKey, tlsKey},
+		"TLS listener only":              {nil, attestedTLS, tlsKey},
 		"neither":                        {nil, nil, nil},
 	}
 	for name, c := range cases {
-		got := stagedKeyAttestationIdentity(c.configured, c.tls)
+		source := stagedKeyAttestationSource(c.configured, c.tls)
+		var got crypto.Signer
+		if source != nil {
+			got = source()
+		}
 		if got != c.want {
 			t.Errorf("%s: wrong attestation identity", name)
 		}
