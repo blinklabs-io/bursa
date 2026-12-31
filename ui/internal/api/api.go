@@ -887,6 +887,12 @@ func NewHandler(
 	// wallet, spend and pool services in sequence; two interleaved could leave
 	// the services on one wallet and the connector identity on another.
 	var bindMu sync.Mutex
+	sameAccount := func(a, b *wallet.Account) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return a.AccountIndex == b.AccountIndex
+	}
 	// bindActive pushes the active wallet's read-only account onto the read and
 	// spend services so existing endpoints operate on it. Called after unlock,
 	// activate, and add.
@@ -894,11 +900,15 @@ func NewHandler(
 		// Bind the wallet's ACTIVE account (multi-account selection), not merely
 		// the canonical index-0 account, so reads/spends follow the switch.
 		acct := w.ActiveAccount()
-		if acct == nil {
-			return
-		}
 		bindMu.Lock()
 		defer bindMu.Unlock()
+		// The vault was mutated before this call took bindMu, so a newer rebind
+		// or lock may have run since. Binding a stale wallet would leave the
+		// services on it while the vault is on another.
+		if cur, err := vlt.Active(); err != nil || cur.ID != w.ID ||
+			!sameAccount(cur.ActiveAccount(), acct) {
+			return
+		}
 		// Connector operations call the wallet and spend services, so the
 		// connector drops the old identity before they switch and takes the new
 		// one after. Otherwise a grant for the previous wallet authorizes reads
@@ -906,6 +916,9 @@ func NewHandler(
 		// in-flight connector operations, which hold the identity read lock.
 		if cfg.connector != nil {
 			cfg.connector.SetActiveAccount("", nil)
+		}
+		if acct == nil {
+			return
 		}
 		_ = wl.SetAccount(acct)
 		sp.SetAccount(w.ID, acct)

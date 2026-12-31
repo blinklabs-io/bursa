@@ -407,6 +407,15 @@ func (b *WalletBackend) Collateral(
 // Signing and submission methods
 // ---------------------------------------------------------------------------
 
+// BindingGeneration reports the spend service's binding generation (0 when no
+// spend service is configured).
+func (b *WalletBackend) BindingGeneration() uint64 {
+	if b.sp == nil {
+		return 0
+	}
+	return b.sp.BindingGeneration()
+}
+
 // InspectTx returns the shared transaction summary used by wallet approval
 // flows. It first accepts only the exact hex representation SignTx accepts, so
 // inspection cannot succeed for bytes the signing path would parse differently.

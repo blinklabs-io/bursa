@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ type fakeBackend struct {
 	usedAddrs      []string
 	inspectSummary spend.TxSummary
 	inspectErr     error
+	bindingGen     atomic.Uint64
 
 	// recorded call args
 	signTxCalled    bool
@@ -146,6 +148,8 @@ func (b *fakeBackend) Collateral(
 ) ([]string, error) {
 	return nil, nil
 }
+
+func (b *fakeBackend) BindingGeneration() uint64 { return b.bindingGen.Load() }
 
 func (b *fakeBackend) InspectTx(
 	_ context.Context,
@@ -1540,5 +1544,92 @@ func TestServiceSignDataAcceptsEmptyPayload(t *testing.T) {
 			be.signDataPayload,
 			"aa",
 		)
+	}
+}
+
+// Inspection fills account-relative fields from whichever account is bound
+// when it runs, so a request whose wallet binding moved during inspection must
+// not reach approval.
+func TestServiceSignTxBindingChangeDuringInspectionIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		rebind func(s *Service, be *blockingInspectBackend)
+	}{
+		{
+			name: "identity switched",
+			rebind: func(s *Service, _ *blockingInspectBackend) {
+				s.SetActiveAccount("other-wallet", &wallet.Account{})
+			},
+		},
+		{
+			name: "spend binding regenerated",
+			rebind: func(_ *Service, be *blockingInspectBackend) {
+				be.bindingGen.Add(1)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			origin := "https://switch.example"
+			release := make(chan struct{})
+			be := &blockingInspectBackend{
+				fakeBackend: &fakeBackend{
+					inspectSummary: spend.TxSummary{Fee: "170000"},
+				},
+				started: make(chan string, 1),
+				release: release,
+			}
+			published := make(chan struct{}, 1)
+			s := NewService(t.TempDir(), be, func() {
+				select {
+				case published <- struct{}{}:
+				default:
+				}
+			})
+			identity := bindTestIdentity(s)
+			if err := s.grants.Grant(origin, identity); err != nil {
+				t.Fatalf("grant: %v", err)
+			}
+			hctx, cancel := context.WithCancel(ctx(t))
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, err := s.Handle(
+					hctx,
+					origin,
+					"signTx",
+					json.RawMessage(`{"tx":"cafebabe","partialSign":false}`),
+				)
+				result <- err
+			}()
+			select {
+			case <-be.started:
+			case <-time.After(10 * time.Second):
+				t.Fatal("request did not reach inspection")
+			}
+			tc.rebind(s, be)
+			close(release)
+			select {
+			case err := <-result:
+				if !errors.Is(err, ErrNotGranted) {
+					t.Fatalf("signTx error = %v, want ErrNotGranted", err)
+				}
+			case <-published:
+				t.Fatal("request inspected under a previous binding was published for approval")
+			}
+			if got := s.Pending(); len(got) != 0 {
+				t.Fatalf("refused request left pending entries: %+v", got)
+			}
+			s.queue.mu.Lock()
+			waiters := len(s.queue.waiters)
+			s.queue.mu.Unlock()
+			if waiters != 0 {
+				t.Fatalf("refused request left %d reservations", waiters)
+			}
+			if be.signTxCalled {
+				t.Fatal("refused request reached SignTx")
+			}
+		})
 	}
 }

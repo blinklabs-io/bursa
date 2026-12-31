@@ -542,6 +542,14 @@ func (s *Service) currentBinding() (string, *wallet.Account, uint64) {
 	return s.walletID, cloneAccount(s.account), s.gen
 }
 
+// BindingGeneration advances on every SetAccount, so a changed value means the
+// active account was rebound since it was last read.
+func (s *Service) BindingGeneration() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
+}
+
 // currentAccount returns a snapshot of the active account under lock (nil if
 // none is set). Used by the delegation flow.
 func (s *Service) currentAccount() *wallet.Account {
