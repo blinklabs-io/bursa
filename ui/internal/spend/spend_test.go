@@ -3735,3 +3735,21 @@ func TestHardwareSignRequestForeignCertCredentialUnsupported(t *testing.T) {
 		)
 	}
 }
+
+func TestBindingGenerationAdvancesOnEverySetAccount(t *testing.T) {
+	t.Parallel()
+	s := NewService(nil, nil, nil)
+	before := s.BindingGeneration()
+	if again := s.BindingGeneration(); again != before {
+		t.Fatalf("generation moved without a rebind: %d -> %d", before, again)
+	}
+	s.SetAccount("w1", &wallet.Account{})
+	afterBind := s.BindingGeneration()
+	if afterBind == before {
+		t.Fatalf("SetAccount did not advance the generation (%d)", before)
+	}
+	s.SetAccount("", nil)
+	if afterClear := s.BindingGeneration(); afterClear == afterBind {
+		t.Fatalf("clearing the account did not advance the generation (%d)", afterBind)
+	}
+}

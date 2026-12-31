@@ -84,6 +84,8 @@ type Backend interface {
 	RewardAddresses(ctx context.Context) ([]string, error)
 	Collateral(ctx context.Context, amount string) ([]string, error)
 	InspectTx(ctx context.Context, txHex string) (spend.TxSummary, error)
+	// BindingGeneration advances whenever the spend account is rebound.
+	BindingGeneration() uint64
 	SignTx(
 		ctx context.Context,
 		txHex string,
@@ -223,6 +225,17 @@ func (s *Service) withCurrentGrant(
 		}
 		return fn()
 	})
+}
+
+// bindingGeneration returns the backend's binding generation, and whether the
+// active identity is still expected.
+func (s *Service) bindingGeneration(expected accountIdentity) (uint64, bool) {
+	s.bindingMu.RLock()
+	defer s.bindingMu.RUnlock()
+	if !expected.valid() || s.identity != expected {
+		return 0, false
+	}
+	return s.be.BindingGeneration(), true
 }
 
 func (s *Service) withExpectedIdentity(
@@ -877,6 +890,7 @@ func (s *Service) Handle(
 		}
 		return s.inspectEnqueueAndAwait(
 			ctx,
+			identity,
 			origin,
 			method,
 			params,
@@ -1120,8 +1134,13 @@ func (s *Service) enqueueAndAwait(
 	return s.promptAndAwait(ctx, req, fn)
 }
 
+// inspectEnqueueAndAwait inspects txHex without holding the identity lock, so
+// the summary's account-relative fields come from whatever account is bound
+// while it runs. The request is published only if the identity and the spend
+// binding generation observed before inspection still hold afterwards.
 func (s *Service) inspectEnqueueAndAwait(
 	ctx context.Context,
+	identity accountIdentity,
 	origin, method string,
 	params json.RawMessage,
 	txHex string,
@@ -1131,16 +1150,25 @@ func (s *Service) inspectEnqueueAndAwait(
 	if err != nil {
 		return nil, err
 	}
+	reservedID := req.ID
+	gen, ok := s.bindingGeneration(identity)
+	if !ok {
+		s.queue.cancelReservation(reservedID)
+		return nil, ErrNotGranted
+	}
 	effects, err := s.be.InspectTx(ctx, txHex)
 	if err != nil {
-		s.queue.cancelReservation(req.ID)
+		s.queue.cancelReservation(reservedID)
 		return nil, fmt.Errorf(
 			"%w: transaction effects unavailable: %w",
 			ErrInvalidParams,
 			err,
 		)
 	}
-	reservedID := req.ID
+	if after, ok := s.bindingGeneration(identity); !ok || after != gen {
+		s.queue.cancelReservation(reservedID)
+		return nil, ErrNotGranted
+	}
 	req, err = s.queue.publish(reservedID, &effects)
 	if err != nil {
 		s.queue.cancelReservation(reservedID)

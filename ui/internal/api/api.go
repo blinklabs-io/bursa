@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	bursa "github.com/blinklabs-io/bursa"
@@ -882,6 +883,16 @@ func NewHandler(
 		)
 	}
 
+	// bindMu serializes every rebind and clear. Each one touches the connector,
+	// wallet, spend and pool services in sequence; two interleaved could leave
+	// the services on one wallet and the connector identity on another.
+	var bindMu sync.Mutex
+	sameAccount := func(a, b *wallet.Account) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return a.AccountIndex == b.AccountIndex
+	}
 	// bindActive pushes the active wallet's read-only account onto the read and
 	// spend services so existing endpoints operate on it. Called after unlock,
 	// activate, and add.
@@ -889,6 +900,23 @@ func NewHandler(
 		// Bind the wallet's ACTIVE account (multi-account selection), not merely
 		// the canonical index-0 account, so reads/spends follow the switch.
 		acct := w.ActiveAccount()
+		bindMu.Lock()
+		defer bindMu.Unlock()
+		// The vault was mutated before this call took bindMu, so a newer rebind
+		// or lock may have run since. Binding a stale wallet would leave the
+		// services on it while the vault is on another.
+		if cur, err := vlt.Active(); err != nil || cur.ID != w.ID ||
+			!sameAccount(cur.ActiveAccount(), acct) {
+			return
+		}
+		// Connector operations call the wallet and spend services, so the
+		// connector drops the old identity before they switch and takes the new
+		// one after. Otherwise a grant for the previous wallet authorizes reads
+		// and signatures against the next one in between. Clearing waits for
+		// in-flight connector operations, which hold the identity read lock.
+		if cfg.connector != nil {
+			cfg.connector.SetActiveAccount("", nil)
+		}
 		if acct == nil {
 			return
 		}
@@ -910,13 +938,15 @@ func NewHandler(
 		}
 	}
 	clearActive := func() {
+		bindMu.Lock()
+		defer bindMu.Unlock()
+		if cfg.connector != nil {
+			cfg.connector.SetActiveAccount("", nil)
+		}
 		_ = wl.SetAccount(nil)
 		sp.SetAccount("", nil)
 		if po != nil {
 			po.SetAccount("", nil)
-		}
-		if cfg.connector != nil {
-			cfg.connector.SetActiveAccount("", nil)
 		}
 		if cfg.activity != nil {
 			cfg.activity.SetActive("")

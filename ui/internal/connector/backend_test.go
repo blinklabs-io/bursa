@@ -2157,3 +2157,18 @@ func TestWalletBackendRegisteredPubStakeKeys(t *testing.T) {
 		)
 	}
 }
+
+func TestWalletBackendBindingGenerationFollowsSpendService(t *testing.T) {
+	t.Parallel()
+	acct, wl := mustDeriveBackendAccount(t)
+	if got := NewWalletBackend(wl, nil, acct, "preview", nil).BindingGeneration(); got != 0 {
+		t.Fatalf("generation without a spend service = %d, want 0", got)
+	}
+	sp := spend.NewService(nil, nil, nil)
+	be := NewWalletBackend(wl, sp, acct, "preview", nil)
+	before := be.BindingGeneration()
+	sp.SetAccount("w1", acct)
+	if after := be.BindingGeneration(); after == before {
+		t.Fatalf("generation did not follow spend.SetAccount (%d)", before)
+	}
+}

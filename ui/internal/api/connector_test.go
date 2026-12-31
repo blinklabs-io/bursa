@@ -146,6 +146,8 @@ func (f *fakeConnectorBackend) Collateral(
 	return nil, nil
 }
 
+func (f *fakeConnectorBackend) BindingGeneration() uint64 { return 0 }
+
 func (f *fakeConnectorBackend) InspectTx(
 	_ context.Context,
 	_ string,
